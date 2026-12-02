@@ -18,6 +18,9 @@ bumps/generated/
 logs/
 .env
 
+# quarantined media -- unplayable files kept for re-sourcing, never committed
+quarantine/
+
 # media is never committed
 media/
 

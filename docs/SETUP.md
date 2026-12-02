@@ -1301,3 +1301,28 @@ Common causes:
   | `unsupported schema version …expected …/0.1.2` | `CHANNEL_VERSION` in `emit.py` is newer than the image supports. |
   | `unknown variant …, expected burn or convert` | an enum value in `channel.json` is not in the schema. |
   | `failed to create the output folder /app/hls/1: Permission denied` | `hls/` is not owned by uid 1000; the `hls-init` service does this — make sure it ran (`docker compose ps -a`). |
+
+### Unplayable files
+
+A file that fails `ffprobe` is recorded in `scan_issues` and excluded from the
+pool, so it never airs — but it also silently shrinks a show's rotation. `doctor`
+reports it as a `[warn] scan` line.
+
+Move it out of `media/` rather than deleting it, so the gap stays visible and the
+file can be re-sourced:
+
+```bash
+mkdir -p quarantine
+mv "media/shows/<show>/Season NN/<file>" quarantine/<file>.CORRUPT
+```
+
+`quarantine/` is gitignored. A truncated copy is not always recoverable: if the
+`moov` atom is missing and the `mdat` payload has no H.264 start codes, the bytes
+are garbage from an interrupted transfer and the episode must be copied again.
+Check with:
+
+```bash
+ffprobe -v error -show_entries format=duration -of csv=p=0 <file>
+```
+
+`moov atom not found` means the index was never written.
