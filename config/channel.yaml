@@ -55,7 +55,15 @@ encoding:
   # the operation" -- every item then fails its probe and the channel falls back
   # to black. Burn mode puts the mark in the file, so there is no overlay to
   # composite and the encoder is free to use the hardware path.
-  accel: qsv
+  #
+  # Leave this null while the mark is an overlay. The failure is intermittent,
+  # which is what makes it nasty: a bad item is replaced by a black frame *with
+  # the overlay still drawn on top*, so the channel looks alive and only the
+  # picture is missing. Measured on the Proxmox box, 2 of 307 items hit it --
+  # roughly one black item every 20 minutes, easy to dismiss as a scene.
+  # Software x264 costs about 1.4 cores at 720p on this 4-core host, which it
+  # has. Re-enable only after switching watermark.mode to burn.
+  accel: null
 
 # Where media lives, relative to the project root.
 media_root: "media"
