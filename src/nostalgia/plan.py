@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator, Mapping, Sequence
+from typing import TYPE_CHECKING, Collection, Iterator, Mapping, Sequence
 
 from . import programming
 from .ads import BLACK_CARD_MIN_MS, PodError, PodFill, PodItem, fill_gap, fill_pod
@@ -281,12 +281,16 @@ def build_plan(
     allow_generated: bool | None = None,
     skips: Mapping[int, "Skip"] | None = None,
     last_episodes: Mapping[str, str] | None = None,
+    exclude_episodes: Collection[str] | None = None,
 ) -> Plan:
     """Build one day's timeline.
 
     ``skips`` are slot indices whose programme should be replaced by the show's
     next episode. See :mod:`nostalgia.skip` for why that is a plan override rather
     than a player command.
+
+    ``exclude_episodes`` are keys the broadcast day has already aired, so a
+    rebuilt plan does not replay them.
     """
     root = context.root
     channel = root.channel
@@ -311,6 +315,7 @@ def build_plan(
                 context.catalog.episodes(),
                 day=day,
                 last_episodes=last_episodes,
+                exclude_episodes=exclude_episodes,
             )
         except programming.ProgrammingError as exc:
             raise PlanError(f"{day}: {exc}") from exc

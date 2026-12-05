@@ -29,7 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import lru_cache
-from typing import Mapping, Sequence
+from typing import Collection, Mapping, Sequence
 
 from .config import ProgrammingConfig, ProgrammingEntry, RootConfig
 from .grid import Slot
@@ -253,6 +253,7 @@ def build_lineup(
     day: date | None = None,
     config: ProgrammingConfig | None = None,
     last_episodes: Mapping[str, str] | None = None,
+    exclude_episodes: Collection[str] | None = None,
 ) -> LineupReport:
     """Fill a day from the hand-built lineup, cycling deterministically.
 
@@ -263,6 +264,12 @@ def build_lineup(
 
     ``day`` only seeds the random modes; the lineup *order* does not depend on it,
     so the channel does not reshuffle itself at midnight.
+
+    ``exclude_episodes`` are keys the day has already aired. The resumed walk
+    position is a position *within one order*, so changing that order -- the web
+    page's `order` dropdown is the usual way -- maps the recorded last-aired
+    episode to a different index and the walk replays episodes the day has
+    already covered. Skipping them costs nothing and cannot repeat.
     """
     config = config or root.programming
     report = LineupReport()
@@ -379,6 +386,7 @@ def build_lineup(
     # resumed position so a show appearing twice in the lineup keeps walking
     # forward instead of replaying the same episode at each appearance.
     placed: dict[str, int] = {}
+    aired = exclude_episodes or ()
     for index in range(max(0, slots_per_day)):
         show_id, pinned_key, _ = turns[index % len(turns)]
         ring = rings[show_id]
@@ -398,6 +406,18 @@ def build_lineup(
                 order,
                 starts.get(show_id, 0) + position,
             )
+            # Step past anything the day has already aired. The bound is the ring
+            # length: past that the walk has covered every episode, so replaying
+            # one is unavoidable and better than emitting a short day.
+            for _ in range(len(ring.episodes)):
+                if episode.key not in aired:
+                    break
+                position += 1
+                episode = pick_episode(
+                    ring,
+                    order,
+                    starts.get(show_id, 0) + position,
+                )
             placed[show_id] = position + 1
         report.slots.append(
             ProgrammeSlot(index=index, show_id=show_id, episode=episode)
@@ -413,6 +433,7 @@ def build_shuffle(
     day: date | None = None,
     config: ProgrammingConfig | None = None,
     last_episodes: Mapping[str, str] | None = None,
+    exclude_episodes: Collection[str] | None = None,
 ) -> LineupReport:
     """A continuous stream from the whole collection.
 
@@ -464,6 +485,7 @@ def build_shuffle(
             )
         else:
             start_positions[show_id] = position + 1
+    aired = exclude_episodes or ()
     for index in range(max(0, slots_per_day)):
         show_id = active[index % len(active)]
         position = placed.get(show_id, 0)
@@ -472,6 +494,15 @@ def build_shuffle(
             config.shuffle_order,
             start_positions.get(show_id, 0) + position,
         )
+        for _ in range(len(rings[show_id].episodes)):
+            if episode.key not in aired:
+                break
+            position += 1
+            episode = pick_episode(
+                rings[show_id],
+                config.shuffle_order,
+                start_positions.get(show_id, 0) + position,
+            )
         placed[show_id] = position + 1
         report.slots.append(
             ProgrammeSlot(index=index, show_id=show_id, episode=episode)
@@ -486,6 +517,7 @@ def build_programming(
     slots_per_day: int,
     day: date | None = None,
     last_episodes: Mapping[str, str] | None = None,
+    exclude_episodes: Collection[str] | None = None,
 ) -> LineupReport | None:
     """Dispatch on ``programming.mode``. ``None`` means "use the day files"."""
     mode = root.programming.mode
@@ -496,6 +528,7 @@ def build_programming(
             slots_per_day=slots_per_day,
             day=day,
             last_episodes=last_episodes,
+            exclude_episodes=exclude_episodes,
         )
     if mode == "shuffle":
         return build_shuffle(
@@ -504,6 +537,7 @@ def build_programming(
             slots_per_day=slots_per_day,
             day=day,
             last_episodes=last_episodes,
+            exclude_episodes=exclude_episodes,
         )
     return None
 
@@ -555,6 +589,7 @@ def build_programmed_day(
     *,
     day: date,
     last_episodes: Mapping[str, str] | None = None,
+    exclude_episodes: Collection[str] | None = None,
 ) -> tuple[list[Slot], list[PlacedSlot]]:
     """Generate the day's slots *and* what airs in them, for a hand-built lineup.
 
@@ -575,6 +610,7 @@ def build_programmed_day(
         slots_per_day=_GENERATE_ENTRIES,
         day=day,
         last_episodes=last_episodes,
+        exclude_episodes=exclude_episodes,
     )
     if report is None:
         raise ProgrammingError("build_programmed_day called without a programming mode")

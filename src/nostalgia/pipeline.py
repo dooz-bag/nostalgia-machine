@@ -623,6 +623,16 @@ def build(
             progress(f"Planning day {offset + 1} of {horizon}: {day.isoformat()}")
         day_config = day_config_for(config, day)
         pending = pending_for(overrides, day)
+        # What this broadcast day has already aired. A rebuild resumes each show's
+        # walk from its last aired episode, but that is a position within one walk
+        # *order*: change the order -- the web page's dropdown does exactly that --
+        # and the same episode maps to a different index, so the walk replays the
+        # part of the day it has already covered. Excluding those keys makes the
+        # rebuild fill the remaining slots with unwatched episodes instead.
+        day_start_ms, day_end_ms = day_bounds_ms(day, config.channel.grid)
+        already_aired = catalog.episodes_aired_between(
+            day_start_ms, min(_now_ms(), day_end_ms)
+        )
         try:
             plan = build_plan(
                 day,
@@ -632,6 +642,7 @@ def build(
                 allow_generated=allow_generated,
                 skips=pending,
                 last_episodes=last_episodes,
+                exclude_episodes=already_aired,
             )
         except (PlanError, GridError) as exc:
             raise BuildError(f"{day}: {exc}") from exc

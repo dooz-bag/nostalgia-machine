@@ -773,3 +773,60 @@ def test_a_weighted_show_still_never_repeats_within_a_pass(config, catalog):
     ring = _rings(root, catalog)["king-of-the-hill"]
     available = len(ring.episodes)
     assert len(set(keys[:available])) == available
+
+def test_changing_order_does_not_replay_what_the_day_already_aired(
+    config, catalog
+):
+    """Switching `order` must not re-air episodes the day has already covered.
+
+    The resumed walk position is an index into one particular order. Changing the
+    order -- the web page's dropdown does exactly that -- maps the recorded
+    last-aired episode to a different index, so the walk restarts from a spot the
+    day has already played and those episodes come round again. `exclude_episodes`
+    is how the caller says "these have aired"; the planner steps past them.
+    """
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[{"show_id": "king-of-the-hill", "order": "by_season"}],
+    )
+    ring = _rings(root, catalog)["king-of-the-hill"]
+    assert len(ring.episodes) >= 2, "the fixture needs two episodes for this"
+
+    # Pretend the day already aired the first episode of the new order, leaving
+    # at least one unwatched so the planner has somewhere to step to.
+    first = programming.build_lineup(
+        root, catalog.episodes(), slots_per_day=4, day=DAY
+    )
+    already = {first.slots[0].episode.key}
+
+    second = programming.build_lineup(
+        root,
+        catalog.episodes(),
+        slots_per_day=4,
+        day=DAY,
+        exclude_episodes=already,
+    )
+
+    replayed = [slot.episode.key for slot in second.slots if slot.episode.key in already]
+    assert replayed == [], f"replayed already-aired episodes: {replayed}"
+
+
+def test_exclusion_is_bounded_by_the_library(config, catalog):
+    """Excluding everything must still produce a full day, not an empty one."""
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[{"show_id": "king-of-the-hill", "order": "sequential"}],
+    )
+    ring = _rings(root, catalog)["king-of-the-hill"]
+    everything = {episode.key for episode in ring.episodes}
+
+    report = programming.build_lineup(
+        root,
+        catalog.episodes(),
+        slots_per_day=6,
+        day=DAY,
+        exclude_episodes=everything,
+    )
+    assert len(report.slots) == 6

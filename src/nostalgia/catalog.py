@@ -1545,6 +1545,23 @@ class Catalog:
                 latest.setdefault(show_id, (key, int(row["start_ms"])))
         return latest
 
+    def episodes_aired_between(self, start_ms: int, end_ms: int) -> set[str]:
+        """Episode keys recorded as airing in ``[start_ms, end_ms)``.
+
+        Used to stop a rebuilt plan replaying an episode the channel already ran
+        earlier the same broadcast day. The planner resumes each show's walk from
+        the last aired episode, which is only a position *within one walk order*;
+        when the order changes -- `sequential` to `by_season` is the usual case --
+        that recorded episode maps to a different index, so the walk restarts from
+        a spot the day has already covered and airs those episodes again.
+        """
+        rows = self.connect().execute(
+            "SELECT DISTINCT asset_key FROM airings "
+            "WHERE kind = 'episode' AND start_ms >= ? AND start_ms < ?",
+            (start_ms, end_ms),
+        )
+        return {row["asset_key"] for row in rows}
+
     def clear_day(self, day: str) -> None:
         with self.transaction() as connection:
             connection.execute("DELETE FROM airings WHERE day = ?", (day,))
