@@ -548,6 +548,19 @@ def build(
     start_day = start or config.channel.on_air_date or date.today()
     horizon = days if days is not None else config.channel.horizon_days
 
+    # Never plan over a day that has already been on air. Rebuilding the day in
+    # progress is not harmful on its own -- the streamer is already serving that
+    # document -- but every rebuild re-derives the day from "what has aired", and
+    # if the elapsed part of the day is rewritten by that derivation the walk
+    # position moves and episodes come back early. Planning from tomorrow keeps
+    # the day on air stable; `record_day_airings` additionally refuses to rewrite
+    # elapsed history for the one case that remains, a day rebuilt on the same
+    # calendar date it started.
+    if start is None:
+        today = date.today()
+        if start_day < today:
+            start_day = today
+
     # Cards rendered by `nostalgia bumps` live in the media tree, so a build picks
     # them up without needing a separate scan in between.
     if allow_generated is not False and config.bumps.generated.enabled:
@@ -639,12 +652,14 @@ def build(
 
         # Record what has actually aired, which is what the commercials page reads
         # and what seeds tomorrow's cooldowns. Only items at or before "now" go in:
-        # a plan covers the whole broadcast day, and a spot scheduled for 41:00 is
-        # tomorrow afternoon, not something that has run. The day is always
-        # rewritten, so a replan cannot leave yesterday's stale rows behind.
+        # a spot scheduled for 41:00 is tomorrow afternoon, not something that has
+        # run. The cutoff also tells the function which rows are history, so a
+        # rebuild replaces the rest of the day without rewriting what has played.
         cutoff = _now_ms()
         catalog.record_day_airings(
-            day, [item for item in plan.items if item.start_ms <= cutoff]
+            day,
+            [item for item in plan.items if item.start_ms <= cutoff],
+            elapsed_before_ms=cutoff,
         )
 
         if emit:

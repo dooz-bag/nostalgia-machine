@@ -1292,8 +1292,10 @@ class Catalog:
                 (item_id, asset_key, kind, start_ms, end_ms, day, slot_index),
             )
 
-    def record_day_airings(self, day, items: Sequence) -> int:
-        """Replace the whole day's airings with *items*, in one transaction.
+    def record_day_airings(
+        self, day, items: Sequence, *, elapsed_before_ms: int | None = None
+    ) -> int:
+        """Record a day's airings, treating anything already aired as history.
 
         Called after a day plans. The two things that read this table both need it
         to be *true*:
@@ -1307,6 +1309,18 @@ class Catalog:
 
         So this is deliberately *not* "insert everything the plan contains". The
         caller decides which items are behind the plan's own start line.
+
+        ``elapsed_before_ms`` splits the day at "now". Items before it have
+        played: they are inserted if the table has never seen them, but an item
+        already recorded is left exactly as it is. Items after it are the future
+        and are replaced wholesale, which is what makes "rebuild" mean rebuilt.
+
+        Without that split a rebuild could rewrite what had already aired, and it
+        did: deleting the whole day and re-inserting the fresh plan let a mid-day
+        rebuild move a show's last-aired episode *backwards*. The next day was
+        then planned from that stale walk position and replayed an episode the
+        channel had aired a few hours earlier -- the repeat that looks like the
+        scheduler ignoring its own no-repeat guarantee.
         """
         day_text = day.isoformat() if hasattr(day, "isoformat") else str(day)
         rows = [
@@ -1321,20 +1335,35 @@ class Catalog:
             )
             for item in items
         ]
+        # Without a cutoff the caller is recording a day that has not started, so
+        # every row is new. With one, only rows at or before it have played.
+        elapsed = (
+            rows
+            if elapsed_before_ms is None
+            else [row for row in rows if row[3] <= elapsed_before_ms]
+        )
         with self.transaction() as connection:
-            connection.execute("DELETE FROM airings WHERE day = ?", (day_text,))
-            if rows:
+            if elapsed_before_ms is None:
+                connection.execute("DELETE FROM airings WHERE day = ?", (day_text,))
+            else:
+                # Drop the part of the day that has not aired: a previous plan may
+                # have put something there that this one no longer schedules. The
+                # part that has aired is history and is not touched.
+                connection.execute(
+                    "DELETE FROM airings WHERE day = ? AND start_ms > ?",
+                    (day_text, elapsed_before_ms),
+                )
+            if elapsed:
+                # Keep whatever history is already there; a rebuild is not a time
+                # machine. The first build of a day still records its earlier
+                # slots, because nothing exists to conflict with yet.
                 connection.executemany(
                     """
-                    INSERT INTO airings (item_id, asset_key, kind, start_ms, end_ms,
-                                         day, slot_index)
+                    INSERT OR IGNORE INTO airings (item_id, asset_key, kind, start_ms,
+                                                   end_ms, day, slot_index)
                     VALUES (?,?,?,?,?,?,?)
-                    ON CONFLICT(item_id) DO UPDATE SET
-                        asset_key=excluded.asset_key, kind=excluded.kind,
-                        start_ms=excluded.start_ms, end_ms=excluded.end_ms,
-                        slot_index=excluded.slot_index
                     """,
-                    rows,
+                    elapsed,
                 )
         return len(rows)
 

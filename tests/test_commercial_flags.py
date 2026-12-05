@@ -8,6 +8,7 @@ catalog layer where the page's routes end up. The page itself is covered in
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 
@@ -239,3 +240,72 @@ def test_commercial_airings_respects_limit(catalog: Catalog, limit: int) -> None
             slot_index=index,
         )
     assert len(catalog.commercial_airings(limit=limit)) == min(limit, 5)
+
+def _episode_slot(index: int, episode: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        item_id=f"2004-06-01-ep{index}",
+        asset_key=f"show:s01e{episode:03d}",
+        kind="episode",
+        start_ms=index * 1_000,
+        end_ms=index * 1_000 + 500,
+        slot_index=index,
+    )
+
+
+def _episode_slot(index: int, episode: int) -> SimpleNamespace:
+    return SimpleNamespace(
+        item_id=f"2004-06-01-ep{index}",
+        asset_key=f"show:s01e{episode:03d}",
+        kind="episode",
+        start_ms=index * 1_000,
+        end_ms=index * 1_000 + 500,
+        slot_index=index,
+    )
+
+
+def test_record_day_airings_does_not_rewrite_elapsed_history(catalog: Catalog) -> None:
+    """A mid-day rebuild must not move a show's walk position backwards.
+
+    The channel walks each show's episodes in order and resumes from the last
+    aired one, so "what aired last" decides what plays next. Replacing the whole
+    broadcast day let a rebuild overwrite the part that had already played: the
+    last-aired episode moved backwards, and the next day was planned from that
+    stale position and replayed an episode the channel had aired hours earlier.
+    Elapsed rows are history and a rebuild is not a time machine.
+    """
+    day = date(2004, 6, 1)
+    played = [_episode_slot(index, index) for index in range(1, 4)]
+    catalog.record_day_airings(day, played, elapsed_before_ms=2_500)
+    assert catalog.last_episode_airings(before_ms=10_000)["show"][0] == "show:s01e002"
+
+    # The rebuild renumbers the same slots to different episodes.
+    catalog.record_day_airings(
+        day,
+        [_episode_slot(index, index + 5) for index in range(1, 4)],
+        elapsed_before_ms=2_500,
+    )
+
+    assert catalog.last_episode_airings(before_ms=10_000)["show"][0] == "show:s01e002"
+
+
+def test_record_day_airings_drops_slots_the_new_plan_no_longer_has(
+    catalog: Catalog,
+) -> None:
+    """The rest of the day is still replaced, so a shorter plan does not linger."""
+    day = date(2004, 6, 1)
+    catalog.record_day_airings(
+        day, [_episode_slot(index, index) for index in range(1, 6)]
+    )
+    assert len(catalog.commercial_airings()) == 0
+
+    catalog.record_day_airings(
+        day,
+        [_episode_slot(index, index) for index in range(1, 3)],
+        elapsed_before_ms=2_500,
+    )
+
+    rows = catalog.connect().execute(
+        "SELECT asset_key FROM airings WHERE day = ? ORDER BY start_ms",
+        (day.isoformat(),),
+    ).fetchall()
+    assert [row["asset_key"] for row in rows] == ["show:s01e001", "show:s01e002"]
