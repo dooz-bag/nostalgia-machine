@@ -11,6 +11,12 @@
 #   random      any episode
 #   by_season   pick a season first, then an episode inside it
 #   sequential  in order, wrapping -- watch the show progress
+#
+# `weight` per show is how many turns it takes in the cycle, and so how often it
+# airs. It is the lever for loop length: a show with a short library airs less
+# often rather than looping back into repeats sooner. A slot belongs to exactly
+# one show, so weight is quantised to whole turns -- `weight: 2` takes two turns
+# per pass and airs twice as often as the default 1. Omit it for an even split.
 programming:
   mode: lineup
   lineup:

@@ -159,18 +159,39 @@ def pick_episode(
     return walk[position % len(walk)]
 
 
-def _plays_per_show(slots_per_day: int, entry_count: int, index: int) -> int:
+def _turn_count(weight: float) -> int:
+    """How many turns in the cycle a show takes for its ``weight``.
+
+    A slot belongs to exactly one show, so weight has to be quantised to whole
+    turns. Rounding (rather than flooring) keeps ``weight: 1.4`` meaning "a bit
+    more often than average" instead of silently collapsing to the same share as
+    ``weight: 1``. A weight that would round to zero still gets one turn, because
+    a show listed in the lineup has to air at all.
+    """
+    return max(1, int(round(weight)))
+
+
+def _plays_per_show(
+    slots_per_day: int, entry_count: int, index: int, weight: float = 1.0
+) -> int:
     """How many times the show at *index* in the cycle airs in one day.
 
     Not simply ``slots_per_day // entry_count``: when the day does not divide
     evenly the earlier entries get one extra play, and using the floor for all of
     them makes the date-derived position drift by a play a day -- which is exactly
     the kind of slow desync that brings episodes back early.
+
+    ``weight`` is the lineup entry's share of the day. It changes how *often* a
+    show airs without changing the order its own episodes come out in, so a show
+    with a short library can be slowed down instead of shortening its loop into
+    repeats. Weight is quantised against the pool: a show's weight is its count of
+    entries in the cycle, so ``weight: 2`` takes two turns per pass.
     """
     if entry_count <= 0:
         return 0
     total = max(0, slots_per_day)
-    return len(range(index, total, entry_count))
+    step = max(1, int(round(entry_count / max(weight, 0.01))))
+    return len(range(index, total, step))
 
 
 def _walk_position(walk: Sequence[EpisodeRef], key: str) -> int | None:
@@ -256,7 +277,11 @@ def build_lineup(
         if ring is not None and ring.episodes:
             walks.setdefault(entry.show_id, walk_order(ring, entry.order))
 
-    entries: list[tuple[str, str | None]] = []
+    # One entry per turn a show takes in the cycle. `weight` is how many turns it
+    # gets: 2 means it airs twice as often as a weight-1 show, which is how a show
+    # with a short library is slowed down rather than left to loop and repeat.
+    # Quantised to whole turns because a slot cannot be shared between two shows.
+    turns: list[tuple[str, str | None, float]] = []
     for entry in config.lineup:
         ring = rings.get(entry.show_id)
         if ring is None or not ring.episodes:
@@ -265,7 +290,8 @@ def build_lineup(
                 f"lineup: {entry.show_id} has no catalogued episodes; skipped"
             )
             continue
-        entries.append((entry.show_id, None))
+        for _ in range(_turn_count(entry.weight)):
+            turns.append((entry.show_id, None, entry.weight))
 
     for key in config.pinned:
         parsed = _parse_pinned(key)
@@ -283,7 +309,7 @@ def build_lineup(
                 f"pinned: {show_id} S{season:02d}E{episode:02d} is not in the library"
             )
             continue
-        entries.append((show_id, key))
+        turns.append((show_id, key, 1.0))
 
     # Where each show's walk resumes.
     #
@@ -294,29 +320,43 @@ def build_lineup(
     # than replaying it from the top. Both are pure functions of their inputs, so
     # previewing tomorrow still cannot consume tomorrow's episodes.
     starts: dict[str, int] = {}
-    for position_in_cycle, entry in enumerate(config.lineup):
-        walk = walks.get(entry.show_id)
+    # The first turn each show takes, so a weighted show is only seeded once.
+    first_turn: dict[str, int] = {}
+    for position_in_cycle, (show_id, _, _) in enumerate(turns):
+        first_turn.setdefault(show_id, position_in_cycle)
+    for position_in_cycle, (show_id, _, weight) in enumerate(turns):
+        if first_turn[show_id] != position_in_cycle:
+            continue
+        entry = next(
+            (e for e in config.lineup if e.show_id == show_id),
+            None,
+        )
+        if entry is None:
+            # A pinned episode has no lineup entry, so there is no walk to seed:
+            # it plays verbatim at its one turn.
+            continue
+        walk = walks.get(show_id)
         if walk is None:
             continue
-        key = (last_episodes or {}).get(entry.show_id)
+        key = (last_episodes or {}).get(show_id)
         if key is not None:
             position = _walk_position(walk, key)
             if position is None:
                 report.warnings.append(
-                    f"lineup: prior episode {key} for {entry.show_id} is not in the "
+                    f"lineup: prior episode {key} for {show_id} is not in the "
                     "library; starting at the beginning"
                 )
             else:
-                starts[entry.show_id] = position + 1
+                starts[show_id] = position + 1
             continue
         if day is not None:
-            stride = _plays_per_show(slots_per_day, len(entries), position_in_cycle)
+            stride = _plays_per_show(slots_per_day, len(turns), position_in_cycle, weight)
             # A configured start is an *anchor*, not a fixed offset: it says where
             # the walk was on `start_date`, so the walk keeps advancing from there
             # instead of replaying the same episodes every day. Without a
             # start_date the anchor is the epoch, which is the same idea.
             anchor = entry.start_date.toordinal() if entry.start_date else 0
-            starts[entry.show_id] = (day.toordinal() - anchor) * stride
+            starts[show_id] = (day.toordinal() - anchor) * stride
         # A configured start only applies to `sequential`. The random modes are
         # deliberately unordered, so honouring it would just be a hidden offset.
         #
@@ -326,11 +366,11 @@ def build_lineup(
         # made the one command that diagnoses a broken lineup the one command
         # that could not run.
         if entry.order == "sequential" and entry.start_season is not None:
-            starts[entry.show_id] = starts.get(entry.show_id, 0) + _start_index(
-                rings[entry.show_id], entry, report
+            starts[show_id] = starts.get(show_id, 0) + _start_index(
+                rings[show_id], entry, report
             )
 
-    if not entries:
+    if not turns:
         raise ProgrammingError(
             "the lineup is empty: add a show or a pinned episode on the web page"
         )
@@ -340,7 +380,7 @@ def build_lineup(
     # forward instead of replaying the same episode at each appearance.
     placed: dict[str, int] = {}
     for index in range(max(0, slots_per_day)):
-        show_id, pinned_key = entries[index % len(entries)]
+        show_id, pinned_key, _ = turns[index % len(turns)]
         ring = rings[show_id]
         if pinned_key is not None:
             parsed = _parse_pinned(pinned_key)

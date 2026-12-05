@@ -707,3 +707,69 @@ def test_build_plan_keeps_the_daypart_schedule_when_programming_is_off(
     plan = build_plan(DAY, config.days[0], context)
     dayparts = {item.note for item in plan.items if item.note}
     assert any("lineup" not in note for note in dayparts)
+
+def test_weight_changes_how_often_a_show_airs(config, catalog):
+    """`weight` is the only lever for plays-per-day, and it has to be honoured.
+
+    It was declared on the lineup entry and read by nothing, so a show with a
+    short library looped in under a week no matter what the config said. A slot
+    belongs to exactly one show, so weight is quantised to whole turns: a weight
+    of 2 takes two turns per pass and therefore airs twice as often.
+    """
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[
+            {"show_id": "king-of-the-hill", "order": "sequential", "weight": 2.0},
+            {"show_id": "futurama", "order": "sequential"},
+        ],
+    )
+    report = programming.build_lineup(
+        root, catalog.episodes(), slots_per_day=30, day=DAY
+    )
+
+    played = {}
+    for slot in report.slots:
+        played[slot.show_id] = played.get(slot.show_id, 0) + 1
+
+    assert played["king-of-the-hill"] == 20
+    assert played["futurama"] == 10
+
+
+def test_equal_weights_keep_the_even_rotation(config, catalog):
+    """The default must not change: weight 1 each is a plain round-robin."""
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[
+            {"show_id": "king-of-the-hill", "order": "sequential"},
+            {"show_id": "futurama", "order": "sequential"},
+        ],
+    )
+    report = programming.build_lineup(
+        root, catalog.episodes(), slots_per_day=30, day=DAY
+    )
+    played = {}
+    for slot in report.slots:
+        played[slot.show_id] = played.get(slot.show_id, 0) + 1
+    assert played == {"king-of-the-hill": 15, "futurama": 15}
+
+
+def test_a_weighted_show_still_never_repeats_within_a_pass(config, catalog):
+    """Extra turns must walk the show forward, not replay the same episode."""
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[{"show_id": "king-of-the-hill", "order": "sequential", "weight": 3.0}],
+    )
+    report = programming.build_lineup(
+        root, catalog.episodes(), slots_per_day=30, day=DAY
+    )
+    keys = [slot.episode.key for slot in report.slots]
+    assert len(keys) == 30
+
+    # The walk advances by one play per slot, so a repeat can only appear after
+    # every episode in the library has aired once -- never inside one pass.
+    ring = _rings(root, catalog)["king-of-the-hill"]
+    available = len(ring.episodes)
+    assert len(set(keys[:available])) == available
