@@ -207,8 +207,9 @@ function Split-Compilation {
     return $kept
 }
 
-$files = if (Test-Path $Source -PathType Container) {
-    @(Get-ChildItem -Path $Source -Recurse -File |
+$files = @()
+if (Test-Path $Source -PathType Container) {
+    $files = @(Get-ChildItem -Path $Source -Recurse -File |
         Where-Object {
             $_.Extension -match '^\.(mp4|mkv|webm|avi|m4v|mpg|mpeg|ogv)$' -and
             # Archive.org keeps a re-encoded `.ia.mp4` next to the original; the
@@ -218,7 +219,7 @@ $files = if (Test-Path $Source -PathType Container) {
         } |
         Sort-Object Name)
 } else {
-    @(Get-Item $Source)
+    $files = @(Get-Item $Source)
 }
 if ($files.Count -eq 0) { throw "no video files under $Source" }
 
