@@ -90,43 +90,47 @@ if (-not (Test-Path $Source)) { throw "source not found: $Source" }
 
 # -- roster -----------------------------------------------------------------
 
-# Show id -> filename tokens that identify it. Tokens must be specific: `KOTH` and
-# `ATHF` are the official abbreviations and appear in the archive's own names, but
-# a bare `SWIM` or `TEN` would match half the collection.
+# Show id -> filename tokens that identify it. Tokens are matched against the
+# filename with punctuation removed, so `db dex 05`, `db_dex_05` and `dbdex05`
+# all normalise to `DBDEX05`. Tokens must still be specific: `KOTH` and `ATHF`
+# are official abbreviations, but a bare `SWIM` or `TEN` would match half the
+# collection.
 $roster = [ordered]@{
-    'aqua-teen-hunger-force' = @('AQUA_TEEN', 'AQUA TEEN', 'ATHF')
+    'aqua-teen-hunger-force' = @('AQUATEEN', 'ATHF')
     'sealab-2021'            = @('SEALAB')
     'futurama'               = @('FUTURAMA')
-    'king-of-the-hill'       = @('KING_OF_THE_HILL', 'KING OF THE HILL', 'KOTH')
+    'king-of-the-hill'       = @('KINGOFTHEHILL', 'KOTH')
     # Cartoon Network City-era filename tokens (dbdex, dbedd, dbppg, ...).
-    'ed-edd-n-eddy'          = @('DBEDD', 'ED_EDD', 'ED EDD', 'EEE')
-    'the-powerpuff-girls'    = @('DBPPG', 'POWERPUFF', 'PPG')
+    'ed-edd-n-eddy'          = @('DBEDD', 'IDEDD', 'EBEDD', 'EDEDD', 'OPENEDD', 'OPEDD', 'EEE')
+    # Hi Hi Puffy AmiYumi must come before The Powerpuff Girls: both use `puffy`
+    # in CN City filenames, and the AmiYumi tokens are the more specific ones.
+    'hi-hi-puffy-amiyumi'    = @('AMYUMI', 'HIHIPUFFY', 'PUFFYAMIYUMI')
+    'the-powerpuff-girls'    = @('DBPPG', 'PPG', 'POWERPUFF', 'PUFFY', 'PUFY')
     'courage-the-cowardly-dog' = @('COURAGE')
-    'dexters-laboratory'     = @('DBDEX', 'DEXTER')
-    'codename-kids-next-door' = @('DBKND', 'KIDS_NEXT_DOOR', 'KND')
-    'the-grim-adventures-of-billy-and-mandy' = @('DBUMP_GRIM', 'GRIM', 'BILLY')
-    'teen-titans'            = @('DB_TEEN', 'TEEN_TITANS', 'TEEN TITANS')
-    'fosters-home-for-imaginary-friends' = @('FOSTER')
+    'dexters-laboratory'     = @('DBDEX', 'EBDEX', 'EBUMPDEX', 'IDDEX', 'OPDEX', 'DEXTER')
+    'codename-kids-next-door' = @('DBKND', 'KND', 'KIDSNEXTDOOR')
+    'the-grim-adventures-of-billy-and-mandy' = @('BILLY', 'DBUMPBILL', 'EBBIL', 'EBUMPBILL', 'IDBILL', 'OPENERBILL', 'GRIM')
+    'teen-titans'            = @('DBTEEN', 'EBTEEN', 'EB05TEEN', 'IDTEEN', 'OPENTEEN', 'TEENTITANS')
+    'fosters-home-for-imaginary-friends' = @('FOSTER', 'FOST2', 'FOSTDB')
     'camp-lazlo'             = @('LAZLO')
-    'ben-10'                 = @('BEN_10', 'BEN 10')
-    'hi-hi-puffy-amiyumi'    = @('PUFFY')
-    'my-gym-partners-a-monkey' = @('MY_GYM', 'GYM_PARTNER')
+    'ben-10'                 = @('BEN10')
+    'my-gym-partners-a-monkey' = @('MYGYM', 'GYMPARTNER')
     'the-life-and-times-of-juniper-lee' = @('JUNIPER')
-    'scooby-doo'             = @('DB_SCO', 'SCOOBY', 'SCOO')
-    'tom-and-jerry'          = @('DB_TOM', 'TOM_AND_JERRY', 'TOM AND JERRY')
-    'duck-dodgers'           = @('DB_DUC', 'DUCK_DODGERS', 'DUCK DODGERS')
-    'justice-league'         = @('DB_JUST', 'JUSTICE_LEAGUE', 'JUSTICE LEAGUE')
-    'mucha-lucha'            = @('DBMXLR', 'MUCHA_LUCHA', 'MUCHA LUCHA')
-    'cow-and-chicken'        = @('DB_COW', 'COW_AND_CHICKEN', 'COW AND CHICKEN')
+    'scooby-doo'             = @('SCOO', 'SCOOBY', 'DBSCO', 'DBUMPSCO')
+    'tom-and-jerry'          = @('DBTOM', 'DBUMPTOM', 'EBTOM', 'EB07TOM', 'IDTOM', 'OPENTOM', 'TOMANDJERRY')
+    'duck-dodgers'           = @('DBDUC', 'DBUMPDUC', 'EBDUC', 'EBUMPDUC', 'IDDUC', 'ID03DUC', 'OPDUCK', 'DUCKDODGERS')
+    'justice-league'         = @('DBJUST', 'EBJUST', 'EBUMPJUST', 'IDJUST', 'JUSTICELEAGUE')
+    'mucha-lucha'            = @('DBMXLR', 'DBUMPMXLR', 'EBMXLR', 'EB03MXLR', 'ID02MXLS', 'ID03MXLS', 'OPENMXLR', 'MUCHALUCHA')
+    'cow-and-chicken'        = @('DBCOW', 'DBUMPCOW', 'EBCOW', 'EB03COW', 'EBUMPCOW', 'IDCOW', 'OPENERCOW', 'COWANDCHICKEN')
 }
 
 function Get-Subject {
     param([string]$Name)
     if ($Show) { return $Show }
-    $upper = $Name.ToUpperInvariant()
+    $norm = ($Name.ToUpperInvariant() -replace '[^A-Z0-9]', '')
     foreach ($showId in $roster.Keys) {
         foreach ($token in $roster[$showId]) {
-            if ($upper.Contains($token)) { return $showId }
+            if ($norm.Contains($token)) { return $showId }
         }
     }
     return 'neutral'
@@ -188,7 +192,14 @@ Write-Host "source : $Source" -ForegroundColor Cyan
 Write-Host "dest   : $Dest" -ForegroundColor Cyan
 
 $files = @(Get-ChildItem -Path $Source -File -Filter "*$FileFormat" |
-    Where-Object { $_.Name -notmatch '^AdultswimBumps_' -and $_.Name -notmatch '\.torrent' } |
+    Where-Object {
+        $_.Name -notmatch '^AdultswimBumps_' -and
+        $_.Name -notmatch '\.torrent' -and
+        # Archive.org stores a re-encoded `.ia.mp4` next to every original; the
+        # original is already in the same folder, so importing both doubles the
+        # library with identical cards.
+        $_.Name -notmatch '\.ia\.mp4$'
+    } |
     Sort-Object Name)
 
 if ($files.Count -eq 0) { throw "no *$FileFormat files under $Source" }

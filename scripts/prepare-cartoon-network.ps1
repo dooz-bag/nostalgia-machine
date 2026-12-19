@@ -67,17 +67,50 @@ function Invoke-Step {
 function Get-ArchiveFile {
     param([string]$Identifier, [string]$TargetDir)
     $metadata = Invoke-RestMethod -Uri "https://archive.org/metadata/$Identifier" -TimeoutSec 60
-    $files = @($metadata.files | Where-Object {
-        $_.name -match '\.(mp4|mkv|webm|avi|m4v|mpg|mpeg|ogv)$' -and [int64]$_.size -gt 200KB
-    } | Sort-Object @{ Expression = { [int64]$_.size } })
-    if ($files.Count -eq 0) { Write-Warning "   no video file in $Identifier"; return }
-    $file = $files[0]
-    $target = Join-Path $TargetDir $file.name
-    if (Test-Path $target) { Write-Host "   already have $($file.name)" -ForegroundColor DarkGray; return }
+    $videos = @($metadata.files | Where-Object {
+        $_.name -match '\.(mp4|mkv|webm|avi|m4v|mpg|mpeg|ogv)$' -and
+        [int64]$_.size -gt 200KB -and
+        # Archive.org keeps a re-encoded `.ia.mp4` next to every original; the
+        # original is already in the same item, so importing both doubles the
+        # library with identical cards.
+        $_.name -notmatch '\.ia\.mp4$'
+    })
+    if ($videos.Count -eq 0) { Write-Warning "   no video file in $Identifier"; return }
+
+    # Items often hold the same video as .mp4 and .webm/.ogv. Keep one per base
+    # title, preferring mp4 (smaller, plays everywhere).
+    $byTitle = @{}
+    foreach ($v in $videos) {
+        $base = ($v.name -replace '\.[^.]+$', '')
+        $rank = if ($v.name -match '\.mp4$') { 0 } elseif ($v.name -match '\.(mkv|m4v)$') { 1 } else { 2 }
+        if (-not $byTitle.ContainsKey($base) -or $rank -lt $byTitle[$base].Rank) {
+            $byTitle[$base] = [pscustomobject]@{ File = $v; Rank = $rank }
+        }
+    }
+    $files = @($byTitle.Values | ForEach-Object { $_.File } | Sort-Object name)
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
-    $url = "https://archive.org/download/$Identifier/$([uri]::EscapeDataString($file.name))"
-    Write-Host "   downloading $($file.name) ($([math]::Round([int64]$file.size / 1MB, 1)) MB)" -ForegroundColor DarkGray
-    & curl -s -L --retry 2 --retry-delay 2 --max-time 3600 -o $target $url
+
+    # archive.org throttles a single connection to ~0.3 MB/s; aria2c with 16
+    # connections measured ~4 MB/s. Fall back to curl when aria2c is absent.
+    $aria = Get-Command aria2c -ErrorAction SilentlyContinue
+    foreach ($file in $files) {
+        $target = Join-Path $TargetDir $file.name
+        if (Test-Path $target) { Write-Host "   already have $($file.name)" -ForegroundColor DarkGray; continue }
+        $url = "https://archive.org/download/$Identifier/$([uri]::EscapeDataString($file.name))"
+        Write-Host "   downloading $($file.name) ($([math]::Round([int64]$file.size / 1MB, 1)) MB)" -ForegroundColor DarkGray
+        if ($aria) {
+            & $aria.Source -q -x 16 -s 16 -k 1M --retry-wait 2 --max-tries 5 `
+                --auto-file-renaming=false --allow-overwrite=true `
+                -d $TargetDir -o $file.name $url
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "   aria2c failed for $($file.name); falling back to curl"
+                & curl -s -L --retry 2 --retry-delay 2 --max-time 3600 -o $target $url
+            }
+        }
+        else {
+            & curl -s -L --retry 2 --retry-delay 2 --max-time 3600 -o $target $url
+        }
+    }
 }
 
 # -- 1. CN City master ------------------------------------------------------
@@ -117,6 +150,23 @@ if (-not $SkipBumps) {
         }
     }
 
+    # Themed CN City collections have no show in their filenames, so they land in
+    # neutral/ as era-appropriate generic cards.
+    $themedCollections = @(
+        'cn-city-bumpers-miscellaneous-2004-07',
+        'cn-city-bumpers-christmas-themed-2004-07',
+        'cn-city-bumpers-halloween-themed-2004-07',
+        'cn-city-bumpers-summer-themed-2004-07',
+        'cn-city-bumpers-easter-themed-2004-07'
+    )
+    foreach ($id in $themedCollections) {
+        Invoke-Step "CN City themed: $id" {
+            $dir = Join-Path $work ("cn-city-" + ($id -replace '[^a-zA-Z0-9]', '-'))
+            Get-ArchiveFile -Identifier $id -TargetDir $dir
+            & (Join-Path $PSScriptRoot 'import-bumps.ps1') -Source $dir -Dest $bumpsDest -Era 2004 -EraTo 2007
+        }
+    }
+
     # Powerhouse / YES! / Noods compilations are split by scene detection.
     $compilations = @(
         @{ Id = 'cartoon-network-2003-powerhouse-bumpers'; Era = 2003 },
@@ -127,7 +177,12 @@ if (-not $SkipBumps) {
         @{ Id = 'CNNoodsClips20082010'; Era = 2008 },
         @{ Id = 'compilaciondenoodsdecartoonnetworkamericanodel2008al2010'; Era = 2008 },
         @{ Id = 'rare_cn_noodsbumpers_2010'; Era = 2010 },
-        @{ Id = 'short-rare-cn-nood-next-bump-compilation'; Era = 2008 }
+        @{ Id = 'short-rare-cn-nood-next-bump-compilation'; Era = 2008 },
+        # 1998-2001 promo/bumper screen recordings fill the earliest years.
+        @{ Id = 'cartoon-network-promos-bumpers-from-november-17th-18th-1998'; Era = 1998 },
+        @{ Id = 'cartoon-network-bumpers-from-december-27th-1999'; Era = 1999 },
+        @{ Id = 'cartoon-network-promos-bumpers-from-july-12th-2000'; Era = 2000 },
+        @{ Id = 'cartoon-network-promos-bumpers-from-november-15th-2001'; Era = 2001 }
     )
     foreach ($entry in $compilations) {
         Invoke-Step "Compilation: $($entry.Id)" {
