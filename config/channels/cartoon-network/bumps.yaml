@@ -30,6 +30,10 @@ bumps:
     # naming the show is the only show-specific option for those four. The owner
     # values show-specific cards over a consistent neutral theme.
     max_share: 0.6
+    # Three variants per (show, position) ran dry inside the 6h cooldown, which
+    # is what the remaining neutral fallbacks were. The line bank has ten lines
+    # per position, so render most of them.
+    variants: 8
     cache_dir: "bumps/generated"
     era_year: 2002
     music_from_bumps: true
