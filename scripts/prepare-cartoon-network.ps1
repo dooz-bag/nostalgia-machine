@@ -45,8 +45,11 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
-$bumpsDest = Join-Path $root 'media/channels/cartoon-network/bumps'
-$adsDest = Join-Path $root 'media/channels/cartoon-network/commercials'
+# The media tree can live outside the repo (MEDIA_DIR in .env, e.g. /mnt/media
+# on the Proxmox host). Fall back to the repo's own media/ when it is unset.
+$mediaRoot = if ($env:MEDIA_DIR) { $env:MEDIA_DIR } else { Join-Path $root 'media' }
+$bumpsDest = Join-Path $mediaRoot 'channels/cartoon-network/bumps'
+$adsDest = Join-Path $mediaRoot 'channels/cartoon-network/commercials'
 $logoPath = Join-Path $root 'config/channels/cartoon-network/cn-logo.png'
 $work = Join-Path ([System.IO.Path]::GetTempPath()) 'nostalgia-cn'
 New-Item -ItemType Directory -Force -Path $work | Out-Null

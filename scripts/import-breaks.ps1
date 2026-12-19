@@ -115,7 +115,10 @@ $ffmpeg = Resolve-Tool 'ffmpeg'
 $ffprobe = Resolve-Tool 'ffprobe'
 
 $root = Split-Path -Parent $PSScriptRoot
-if (-not [System.IO.Path]::IsPathRooted($Dest)) { $Dest = Join-Path $root $Dest }
+if (-not [System.IO.Path]::IsPathRooted($Dest)) {
+    $mediaRoot = if ($env:MEDIA_DIR) { $env:MEDIA_DIR } else { Join-Path $root 'media' }
+    $Dest = Join-Path $mediaRoot ($Dest -replace '^media[\\/]', '')
+}
 $work = Join-Path ([System.IO.Path]::GetTempPath()) 'nostalgia-import'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
