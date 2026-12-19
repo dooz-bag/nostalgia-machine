@@ -45,8 +45,10 @@ alerts:
   tone_seconds: 8.0
 
   # Folder of pre-rendered voice clips. Unset means the alert is silent, which is
-  # still a valid alert -- the tone and the card carry it.
-  # voice_dir: "data/alerts/voice"
+  # still a valid alert -- the tone and the card carry it. The clips are
+  # generated offline (they need Windows TTS voices) and are not in the repo, so
+  # this path only resolves on a box where they have been copied in.
+  voice_dir: "data/alerts/voice"
 
   # Fonts. Liberation Mono is already in the scheduler image and matches the
   # classic character-generator look; IPAex Gothic is 3.3 MB and covers Japanese.
