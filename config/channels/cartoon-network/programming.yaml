@@ -22,6 +22,10 @@ programming:
     order: random
   - show_id: catdog
     order: random
+  - show_id: cow-and-chicken
+    order: random
+  - show_id: doug
+    order: random
   shuffle_shows:
   - ed-edd-n-eddy
   - the-powerpuff-girls
@@ -33,4 +37,6 @@ programming:
   - the-grim-adventures-of-billy-and-mandy
   - johnny-bravo
   - catdog
+  - cow-and-chicken
+  - doug
   shuffle_order: by_season

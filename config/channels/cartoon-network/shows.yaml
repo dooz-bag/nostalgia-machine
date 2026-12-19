@@ -104,3 +104,23 @@ shows:
     order: episode
     weight: 1.0
 
+  cow-and-chicken:
+    title: "Cow and Chicken"
+    folder: shows/cow-and-chicken
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Cow & Chicken", "Cow and Chicken"]
+    order: episode
+    weight: 1.0
+
+  doug:
+    title: "Doug"
+    folder: shows/doug
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Doug"]
+    order: episode
+    weight: 1.0
+
