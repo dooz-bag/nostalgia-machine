@@ -7,6 +7,7 @@ surfaces as a stack trace halfway through a plan build.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -114,6 +115,17 @@ class BumpConfig(_Model):
     trim_slop_ms: int = Field(default=0)
     """Bumps are never trimmed by default; over-long clips are simply skipped."""
 
+    era_from: int = Field(default=1998, ge=1900, le=2999)
+    """Earliest year a card may carry and still air on this channel.
+
+    The archive spans 1998-2010; a channel that recreates 2002 should not air a
+    2010 card, and one that recreates 2003 should not air a 1997 card. The
+    window is inclusive and is applied before ``era_drift_years``.
+    """
+
+    era_to: int = Field(default=2010, ge=1900, le=2999)
+    """Latest year a card may carry and still air on this channel."""
+
     era_drift_years: int = Field(default=1, ge=0)
     """How many years either side of the era a *card* may still air.
 
@@ -132,6 +144,15 @@ class BumpConfig(_Model):
     guard is positional, not topical: a card that claims "up next" or "we now
     return to" something is still rejected unless that something is the show it
     actually sits next to.
+    """
+
+    allow_family: bool = True
+    """Whether another show in the same family may stand in for the show's own card.
+
+    ``false`` makes the channel show-specific: a card naming a different show is
+    ineligible even when both are cartoons, so the slot uses the show's own card,
+    a generated card naming the show, or a neutral fallback. Default ``true``
+    preserves the original behaviour.
     """
 
     promo_share: float = Field(default=0.3, ge=0.0, le=1.0)
@@ -161,6 +182,10 @@ class AdPodTarget(_Model):
 
 class AdsConfig(_Model):
     cooldown_hours: int = Field(default=2, ge=0)
+    era_from: int = Field(default=1998, ge=1900, le=2999)
+    """Earliest year a commercial may carry and still air on this channel."""
+    era_to: int = Field(default=2010, ge=1900, le=2999)
+    """Latest year a commercial may carry and still air on this channel."""
     era_drift_years: int = Field(default=1, ge=0)
     trim_slop_ms: int = Field(default=1500, ge=0)
     """Maximum trim applied to an ad when the pool cannot make an exact sum."""
@@ -304,6 +329,13 @@ class WatermarkConfig(_Model):
             return "burn"
         return value
     text: str = "[adult swim]"
+    image: str | None = None
+    """Optional logo image (PNG) to composite instead of the text wordmark.
+
+    Resolved relative to the channel's config directory when not absolute. The
+    image is scaled to ``width_percent`` of the frame width and cached, so the
+    same file is not re-encoded for every item.
+    """
     font: str = "Helvetica Neue Condensed Bold"
     """Requested face. Resolved through a fallback chain; see FONT_CHAIN."""
     condense: float = Field(default=0.84, gt=0.5, le=1.0)
@@ -890,6 +922,77 @@ def parse_optional_date(value: Any) -> date | None:
     return date.fromisoformat(str(value))
 
 
+@dataclass(frozen=True, slots=True)
+class ChannelRef:
+    """One channel in the project registry."""
+
+    id: str
+    config_dir: Path
+    config: RootConfig
+    enabled: bool = True
+
+
+def load_channels(config_dir: Path) -> list[ChannelRef]:
+    """Load every channel listed in ``config/channels.yaml``.
+
+    A project with no registry file is a single-channel project: the root
+    ``config/`` is the only channel, which keeps every existing deployment and
+    test working unchanged.
+    """
+    config_dir = Path(config_dir)
+    registry = config_dir / "channels.yaml"
+    if not registry.is_file():
+        return [
+            ChannelRef(
+                id="adult-swim",
+                config_dir=config_dir,
+                config=load_config(config_dir),
+                enabled=True,
+            )
+        ]
+    raw = _read_yaml(registry)
+    entries = raw.get("channels", raw) if isinstance(raw, dict) else raw
+    if not isinstance(entries, list) or not entries:
+        raise ConfigError("channels.yaml must list at least one channel")
+    refs: list[ChannelRef] = []
+    seen_ids: set[str] = set()
+    seen_numbers: set[str] = set()
+    seen_tvg: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ConfigError("channels.yaml: each channel must be a mapping")
+        channel_id = str(entry.get("id") or "").strip()
+        if not channel_id:
+            raise ConfigError("channels.yaml: every channel needs an `id`")
+        if channel_id in seen_ids:
+            raise ConfigError(f"channels.yaml: duplicate channel id {channel_id!r}")
+        seen_ids.add(channel_id)
+        relative = str(entry.get("config") or ".")
+        channel_config_dir = (config_dir / relative).resolve()
+        config = load_config(channel_config_dir)
+        number = config.channel.number
+        tvg_id = config.channel.tvg_id
+        if number in seen_numbers:
+            raise ConfigError(
+                f"channels.yaml: channel number {number!r} is used by more than one channel"
+            )
+        if tvg_id in seen_tvg:
+            raise ConfigError(
+                f"channels.yaml: tvg_id {tvg_id!r} is used by more than one channel"
+            )
+        seen_numbers.add(number)
+        seen_tvg.add(tvg_id)
+        refs.append(
+            ChannelRef(
+                id=channel_id,
+                config_dir=channel_config_dir,
+                config=config,
+                enabled=bool(entry.get("enabled", True)),
+            )
+        )
+    return refs
+
+
 __all__ = [
     "AdPodTarget",
     "AdsConfig",
@@ -898,6 +1001,7 @@ __all__ = [
     "BumpConfig",
     "BumpGeneratedConfig",
     "ChannelConfig",
+    "ChannelRef",
     "ConfigError",
     "ContinuitySegment",
     "ContinuityTemplate",
@@ -915,6 +1019,7 @@ __all__ = [
     "ShowConfig",
     "WatermarkConfig",
     "dump_config",
+    "load_channels",
     "load_config",
     "parse_duration_ms",
     "parse_optional_date",

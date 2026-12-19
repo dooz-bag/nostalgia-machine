@@ -381,17 +381,14 @@ def write_xmltv(plan: Plan, paths: EmitPaths, *, channel_name: str | None = None
 # -- lineup / channel config ----------------------------------------------
 
 
-def lineup_json(
+def lineup_entry(
     *,
     channel_number: str,
     channel_name: str,
     tvg_id: str,
     channel_config_path: str,
-    output_folder: str,
-    xmltv_folder: str,
     logo: str | None = None,
     group: str = "Nostalgia",
-    port: int = 8409,
 ) -> dict:
     entry: dict = {
         "number": channel_number,
@@ -402,12 +399,47 @@ def lineup_json(
     }
     if logo:
         entry["logo"] = logo
+    return entry
+
+
+def lineup_json(
+    *,
+    channel_number: str | None = None,
+    channel_name: str | None = None,
+    tvg_id: str | None = None,
+    channel_config_path: str | None = None,
+    output_folder: str,
+    xmltv_folder: str,
+    logo: str | None = None,
+    group: str = "Nostalgia",
+    port: int = 8409,
+    channels: Sequence[dict] | None = None,
+) -> dict:
+    """The ErsatzTV lineup document.
+
+    *channels* is the multi-channel form: a list of entries built with
+    :func:`lineup_entry`. The single-channel keyword form is kept for callers
+    and tests that predate the registry.
+    """
+    if channels is None:
+        if channel_number is None or channel_name is None or tvg_id is None or channel_config_path is None:
+            raise ValueError("lineup_json needs either `channels` or the single-channel fields")
+        channels = [
+            lineup_entry(
+                channel_number=channel_number,
+                channel_name=channel_name,
+                tvg_id=tvg_id,
+                channel_config_path=channel_config_path,
+                logo=logo,
+                group=group,
+            )
+        ]
     return {
         "version": LINEUP_VERSION,
         "server": {"bind_address": "0.0.0.0", "port": port},
         "output": {"folder": output_folder},
         "xmltv": {"folder": xmltv_folder},
-        "channels": [entry],
+        "channels": list(channels),
     }
 
 
@@ -466,38 +498,21 @@ def channel_json(
     }
 
 
-def write_ersatztv_config(
+def write_channel_config(
     paths: EmitPaths,
     *,
     channel_number: str,
-    channel_name: str,
-    tvg_id: str,
     width: int,
     height: int,
     bitrate_kbps: int,
     audio_bitrate_kbps: int,
-    logo: str | None = None,
-    group: str = "Nostalgia",
-    port: int = 8409,
     config_dir: Path | None = None,
     accel: str | None = None,
-) -> tuple[Path, Path]:
-    """Write ``lineup.json`` and ``channels/<n>/channel.json``.
-
-    *config_dir* defaults to the playout folder's parent, which keeps ad-hoc use
-    working, but is passed explicitly by the pipeline so the files land in one
-    mountable ``lineup/`` directory. ErsatzTV is then handed that single read-only
-    folder and never needs to see the project layout.
-
-    Every path written into those files is resolved from ``paths``, not from
-    *config_dir*: the HLS output belongs beside the playout folder, so moving the
-    config to its own directory must not drag ``hls/`` along with it.
-    """
+) -> Path:
+    """Write ``channels/<n>/channel.json`` for one channel."""
     root = Path(config_dir) if config_dir else paths.playout_dir.parent
     channel_dir = root / "channels" / channel_number
     channel_dir.mkdir(parents=True, exist_ok=True)
-    hls_dir = paths.playout_dir.parent / "hls"
-
     channel_path = channel_dir / "channel.json"
     _write_atomic(
         channel_path,
@@ -514,25 +529,85 @@ def write_ersatztv_config(
         )
         + "\n",
     )
+    return channel_path
 
+
+def write_lineup(
+    *,
+    channels: Sequence[dict],
+    output_folder: str,
+    xmltv_folder: str,
+    config_dir: Path,
+    port: int = 8409,
+) -> Path:
+    """Write ``lineup.json`` listing every channel."""
+    root = Path(config_dir)
+    root.mkdir(parents=True, exist_ok=True)
     lineup_path = root / "lineup.json"
     _write_atomic(
         lineup_path,
         json.dumps(
             lineup_json(
-                channel_number=channel_number,
-                channel_name=channel_name,
-                tvg_id=tvg_id,
-                channel_config_path=f"./channels/{channel_number}/channel.json",
-                output_folder=_seen_by_streamer(hls_dir),
-                xmltv_folder=_seen_by_streamer(paths.xmltv_dir),
-                logo=logo,
-                group=group,
+                channels=channels,
+                output_folder=output_folder,
+                xmltv_folder=xmltv_folder,
                 port=port,
             ),
             indent=2,
         )
         + "\n",
+    )
+    return lineup_path
+
+
+def write_ersatztv_config(
+    paths: EmitPaths,
+    *,
+    channel_number: str,
+    channel_name: str,
+    tvg_id: str,
+    width: int,
+    height: int,
+    bitrate_kbps: int,
+    audio_bitrate_kbps: int,
+    logo: str | None = None,
+    group: str = "Nostalgia",
+    port: int = 8409,
+    config_dir: Path | None = None,
+    accel: str | None = None,
+) -> tuple[Path, Path]:
+    """Write ``lineup.json`` and ``channels/<n>/channel.json`` for one channel.
+
+    Kept as the single-channel convenience wrapper; the pipeline uses
+    :func:`write_channel_config` per channel and :func:`write_lineup` once.
+    """
+    root = Path(config_dir) if config_dir else paths.playout_dir.parent
+    channel_path = write_channel_config(
+        paths,
+        channel_number=channel_number,
+        width=width,
+        height=height,
+        bitrate_kbps=bitrate_kbps,
+        audio_bitrate_kbps=audio_bitrate_kbps,
+        config_dir=root,
+        accel=accel,
+    )
+    hls_dir = paths.playout_dir.parent / "hls"
+    lineup_path = write_lineup(
+        channels=[
+            lineup_entry(
+                channel_number=channel_number,
+                channel_name=channel_name,
+                tvg_id=tvg_id,
+                channel_config_path=f"./channels/{channel_number}/channel.json",
+                logo=logo,
+                group=group,
+            )
+        ],
+        output_folder=_seen_by_streamer(hls_dir),
+        xmltv_folder=_seen_by_streamer(paths.xmltv_dir),
+        config_dir=root,
+        port=port,
     )
     return lineup_path, channel_path
 
@@ -562,6 +637,7 @@ __all__ = [
     "PLAYOUT_SCHEMA",
     "PLAYOUT_VERSION",
     "channel_json",
+    "lineup_entry",
     "lineup_json",
     "playout_filename",
     "prune_playouts",
@@ -569,7 +645,9 @@ __all__ = [
     "set_path_mapping",
     "to_playout_json",
     "to_xmltv",
+    "write_channel_config",
     "write_ersatztv_config",
+    "write_lineup",
     "write_playout",
     "write_xmltv",
     "xmltv_stamp",

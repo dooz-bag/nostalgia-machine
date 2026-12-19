@@ -140,12 +140,18 @@ class BumpRequest:
     year: int | None = None
     family: str | None = None
     era_drift: int = 1
+    era_from: int | None = None
+    """Earliest year a card may carry and still air on this channel."""
+    era_to: int | None = None
+    """Latest year a card may carry and still air on this channel."""
     allow_other_shows: bool = True
     """Whether a promo for another show may fill this slot (see ``bumps.yaml``).
 
     Carried on the request rather than on :func:`score_asset` because it is a
     property of the *slot being filled*, not of the card being considered.
     """
+    allow_family: bool = True
+    """Whether another show in the same family may stand in for the show's own card."""
 
     resumes: bool = False
     """True for the `INTO` that returns from a mid-episode break.
@@ -210,7 +216,12 @@ def subject_tier(asset: Asset, request: BumpRequest) -> str:
         # episode has already finished.
         return "wrong" if _contradicts(asset, request) else "exact"
     if request.family and asset.family == request.family:
-        return "family"
+        if request.allow_family:
+            return "family"
+        # A show-specific channel does not accept another show in the same family
+        # as a substitute: the slot uses the show's own card, a generated card
+        # naming the show, or a neutral fallback.
+        return "wrong" if not request.allow_other_shows else "promo"
     if _contradicts(asset, request):
         return "wrong"
     if not request.allow_other_shows:
@@ -254,6 +265,15 @@ def score_asset(asset: Asset, request: BumpRequest, *, cool: bool) -> tuple[floa
         # just a promo, and refusing those was costing the channel ~40% of its
         # break cards.
         return SUBJECT_WRONG, [f"{asset.subject!r} claims {asset.position} out of place"]
+
+    # The channel's era window is a hard boundary: a 2010 card does not air on a
+    # 2002 channel even when the drift would otherwise reach it.
+    if asset.era_from is not None:
+        if request.era_from is not None and asset.era_from < request.era_from:
+            return SUBJECT_WRONG, [f"era {asset.era_from} is before {request.era_from}"]
+        if request.era_to is not None and asset.era_from > request.era_to:
+            return SUBJECT_WRONG, [f"era {asset.era_from} is after {request.era_to}"]
+
     score += SUBJECT_WEIGHT.get(tier, 0.0)
     if tier == "exact":
         reasons.append(f"subject={wanted}")
@@ -298,7 +318,7 @@ def score_asset(asset: Asset, request: BumpRequest, *, cool: bool) -> tuple[floa
         if request.position in POSITIONAL_CLAIMS:
             return SUBJECT_WRONG, [f"'{request.position}' needs a known subject"]
 
-    if request.family and asset.family == request.family:
+    if request.family and asset.family == request.family and request.allow_family:
         score += FAMILY_ONLY
 
     if cool:

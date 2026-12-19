@@ -27,14 +27,16 @@ from .deploy import (
     plan_switch,
     save_request,
 )
-from .config import DayConfig, RootConfig, load_config
+from .config import ChannelRef, DayConfig, RootConfig, load_channels, load_config
 from .emit import (
     EmitPaths,
+    lineup_entry,
     prune_playouts,
     set_channel_timezone,
     set_path_mapping,
-    write_ersatztv_config,
+    write_channel_config,
     write_guide,
+    write_lineup,
     write_playout,
 )
 from .grid import GridError, build_day, day_bounds_ms, is_dst_transition_day
@@ -82,7 +84,7 @@ def watermark_card_path(paths: Paths) -> Path:
     silently replaced by black. It is not catalogued because the scanner only
     walks the shows/bumps/commercials/idents roots.
     """
-    return paths.media("derived")
+    return paths.derived_root
 
 
 def _overlay_layer(config: RootConfig, paths: Paths) -> dict | None:
@@ -428,7 +430,7 @@ def conform_library(
 
     conform_many(
         queue,
-        out_root=paths.media("derived", "conformed"),
+        out_root=paths.conformed_root,
         params=params,
         ffmpeg=ffmpeg,
         ffprobe=ffprobe,
@@ -491,15 +493,15 @@ def scan(
     return catalog.scan(
         media_root=paths.media_root,
         show_folders=show_folders,
-        bump_root=paths.media("bumps"),
-        ad_root=paths.media("commercials"),
-        ident_root=paths.media("idents"),
-        extra_root=paths.media("extras"),
+        bump_root=paths.bumps_root,
+        ad_root=paths.commercials_root,
+        ident_root=paths.idents_root,
+        extra_root=paths.extras_root,
         ffprobe_path=ffprobe_path or config.channel.ffmpeg_path,
         force=force,
         write_sidecars=write_sidecars,
         # Composited watermark copies, when burn mode has produced any.
-        derived_root=paths.media("derived", "watermark"),
+        derived_root=paths.watermark_root,
         detect_burned_in=detect_burned_in,
         ffmpeg_path=config.channel.ffmpeg_path,
         detect_spots=detect_spots,
@@ -660,7 +662,7 @@ def build(
     # them up without needing a separate scan in between.
     if allow_generated is not False and config.bumps.generated.enabled:
         catalog.register_generated(
-            paths.media_root / "bumps" / "generated",
+            paths.generated_bumps_root,
             ffprobe_path=config.channel.ffmpeg_path,
         )
 
@@ -674,9 +676,13 @@ def build(
         )
 
     result = BuildResult(pending=deploy)
-    merged_dir = paths.media("derived", "breaks")
+    merged_dir = paths.breaks_root
     kept_merged: set[Path] = set()
-    roots = Roots.of(paths.playout_dir, paths.xmltv_dir)
+    roots = Roots.of(
+        paths.playout_dir,
+        paths.xmltv_dir,
+        pending_xmltv_dir=paths.pending_xmltv_dir,
+    )
     emit_paths = roots.pending if deploy else roots.live
     # Overlay mode only. Burn mode already replaced the paths during scan, so a
     # layer here would double the mark; `plan.watermark_rule` enforces that.
@@ -833,21 +839,7 @@ def build(
         if not deploy:
             # The lineup is the streamer's own configuration and describes what is
             # live, so a staged build leaves it alone until the launch.
-            lineup, _ = write_ersatztv_config(
-                emit_paths,
-                channel_number=config.channel.number,
-                channel_name=config.channel.name,
-                tvg_id=config.channel.tvg_id,
-                width=config.encoding.width,
-                height=config.encoding.height,
-                bitrate_kbps=config.encoding.bitrate_kbps,
-                audio_bitrate_kbps=config.encoding.audio_bitrate_kbps,
-                logo=config.channel.logo,
-                group=config.channel.group,
-                config_dir=paths.ersatztv_dir,
-                accel=config.encoding.accel,
-            )
-            result.lineup = lineup
+            result.lineup = write_project_lineup(config, paths)
 
         # Only now are the clicks consumed. If any day failed to plan, the build
         # raised above and every override is still pending -- which is correct: the
@@ -856,6 +848,115 @@ def build(
         prune(paths.skips, before=start_day)
 
     return result
+
+
+def channel_paths(root_paths: Paths, ref: ChannelRef) -> Paths:
+    """The :class:`Paths` view for one registry entry.
+
+    The root channel keeps the historical layout (``config/``, ``data/``,
+    ``playout/``); a secondary channel gets its own config, data and playout
+    folders while sharing the show library, lineup and XMLTV folder.
+    """
+    if ref.config_dir.resolve() == root_paths.root_config_dir.resolve():
+        return root_paths.for_channel(None)
+    return root_paths.for_channel(ref.id, config_dir=ref.config_dir)
+
+
+def write_project_lineup(config: RootConfig, paths: Paths) -> Path:
+    """Write this channel's ``channel.json`` and the shared ``lineup.json``.
+
+    The lineup lists every enabled channel in the registry, so building one
+    channel never drops the other from the streamer's playlist.
+    """
+    write_channel_config(
+        EmitPaths(paths.playout_dir, paths.xmltv_dir),
+        channel_number=config.channel.number,
+        width=config.encoding.width,
+        height=config.encoding.height,
+        bitrate_kbps=config.encoding.bitrate_kbps,
+        audio_bitrate_kbps=config.encoding.audio_bitrate_kbps,
+        config_dir=paths.ersatztv_dir,
+        accel=config.encoding.accel,
+    )
+    entries: list[dict] = []
+    for ref in load_channels(paths.root_config_dir):
+        if not ref.enabled:
+            continue
+        entries.append(
+            lineup_entry(
+                channel_number=ref.config.channel.number,
+                channel_name=ref.config.channel.name,
+                tvg_id=ref.config.channel.tvg_id,
+                channel_config_path=f"./channels/{ref.config.channel.number}/channel.json",
+                logo=ref.config.channel.logo,
+                group=ref.config.channel.group,
+            )
+        )
+    hls_dir = paths.root / "hls"
+    return write_lineup(
+        channels=entries,
+        output_folder=str(paths.saw(hls_dir)).replace("\\", "/"),
+        xmltv_folder=str(paths.saw(paths.xmltv_dir)).replace("\\", "/"),
+        config_dir=paths.ersatztv_dir,
+    )
+
+
+def build_all(
+    root_paths: Paths,
+    *,
+    start: date | None = None,
+    days: int | None = None,
+    emit: bool = True,
+    deploy: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, BuildResult]:
+    """Build every enabled channel in the registry."""
+    results: dict[str, BuildResult] = {}
+    for ref in load_channels(root_paths.root_config_dir):
+        if not ref.enabled:
+            continue
+        paths = channel_paths(root_paths, ref)
+        with Catalog(paths.catalog) as catalog:
+            results[ref.id] = build(
+                ref.config,
+                catalog,
+                paths,
+                start=start,
+                days=days,
+                emit=emit,
+                deploy=deploy,
+                progress=progress,
+            )
+    return results
+
+
+def scan_all(
+    root_paths: Paths,
+    *,
+    ffprobe_path: str | None = None,
+    force: bool = False,
+    write_sidecars: bool = False,
+    detect_burned_in: bool | None = None,
+    detect_spots: bool = False,
+) -> dict[str, ScanReport]:
+    """Scan every enabled channel's media roots into its own catalog."""
+    reports: dict[str, ScanReport] = {}
+    for ref in load_channels(root_paths.root_config_dir):
+        if not ref.enabled:
+            continue
+        paths = channel_paths(root_paths, ref)
+        with Catalog(paths.catalog) as catalog:
+            reports[ref.id] = scan(
+                ref.config,
+                catalog,
+                paths,
+                ffprobe_path=ffprobe_path,
+                force=force,
+                write_sidecars=write_sidecars,
+                detect_burned_in=detect_burned_in,
+                detect_spots=detect_spots,
+            )
+    return reports
 
 
 def _switch_for(roots) -> int:

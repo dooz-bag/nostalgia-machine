@@ -60,11 +60,22 @@ class Roots:
     pending: EmitPaths
 
     @classmethod
-    def of(cls, playout_dir: Path, xmltv_dir: Path) -> "Roots":
+    def of(
+        cls,
+        playout_dir: Path,
+        xmltv_dir: Path,
+        *,
+        pending_xmltv_dir: Path | None = None,
+    ) -> "Roots":
         playout_dir, xmltv_dir = Path(playout_dir), Path(xmltv_dir)
+        pending_xmltv = (
+            Path(pending_xmltv_dir)
+            if pending_xmltv_dir is not None
+            else xmltv_dir / "pending"
+        )
         return cls(
             live=EmitPaths(playout_dir, xmltv_dir),
-            pending=EmitPaths(playout_dir / "pending", xmltv_dir / "pending"),
+            pending=EmitPaths(playout_dir / "pending", pending_xmltv),
         )
 
 

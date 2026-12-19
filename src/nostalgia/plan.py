@@ -637,7 +637,14 @@ MIN_ERA_POOL = 12
 MIN_BUMP_ALTERNATIVES = 5
 
 
-def era_ad_pool(ads: Sequence[Asset], year: int, drift: int) -> tuple[list[Asset], bool]:
+def era_ad_pool(
+    ads: Sequence[Asset],
+    year: int,
+    drift: int,
+    *,
+    era_from: int | None = None,
+    era_to: int | None = None,
+) -> tuple[list[Asset], bool]:
     """Commercials whose era covers *year*, within *drift* years.
 
     ``ads.era_drift_years`` was documented as governing commercials but was only
@@ -646,6 +653,10 @@ def era_ad_pool(ads: Sequence[Asset], year: int, drift: int) -> tuple[list[Asset
     Untagged spots (no year folder) stay eligible: the owner has not said when
     they are from, which is different from saying they are wrong.
 
+    *era_from*/*era_to* are the channel's hard window (1998-2010 by default). A
+    spot outside it is never eligible, even when the drift would otherwise reach
+    it; widening stays inside the window too.
+
     Returns ``(pool, widened)``. ``widened`` is true when the era-appropriate
     selection was too thin to fill breaks and the whole pool was used instead.
     """
@@ -653,14 +664,26 @@ def era_ad_pool(ads: Sequence[Asset], year: int, drift: int) -> tuple[list[Asset
         # Nothing is era-tagged, so filtering cannot mean anything yet.
         return list(ads), False
 
+    def in_window(asset: Asset) -> bool:
+        if asset.era_from is None:
+            return True
+        if era_from is not None and asset.era_from < era_from:
+            return False
+        if era_to is not None and asset.era_from > era_to:
+            return False
+        return True
+
     in_era = [
         asset
         for asset in ads
-        if asset.era_from is None or asset.era_covers(year, drift)
+        if asset.era_from is None or (in_window(asset) and asset.era_covers(year, drift))
     ]
     if len(in_era) >= MIN_ERA_POOL:
         return in_era, False
-    return list(ads), True
+    # Widening is a fallback for a thin pool, not a licence to air the wrong
+    # decade: it stays inside the channel's window.
+    windowed = [asset for asset in ads if in_window(asset)]
+    return (windowed or list(ads)), True
 
 
 def render_generated_bumps(
@@ -861,7 +884,10 @@ def _plan_slot(
         # which meant changing how loose the commercials were silently loosened
         # the continuity cards too.
         era_drift=root.bumps.era_drift_years,
+        era_from=root.bumps.era_from,
+        era_to=root.bumps.era_to,
         allow_other_shows=root.bumps.allow_other_shows,
+        allow_family=root.bumps.allow_family,
     )
 
     # -- pass 1: resolve bumps -------------------------------------------------
@@ -996,7 +1022,13 @@ def _plan_slot(
 
     # Only spots whose era covers the channel's era may air, so a 2000 tape does
     # not turn up in a 2008 break. Untagged spots stay eligible.
-    ad_pool, widened = era_ad_pool(context.ads, era_year, root.ads.era_drift_years)
+    ad_pool, widened = era_ad_pool(
+        context.ads,
+        era_year,
+        root.ads.era_drift_years,
+        era_from=root.ads.era_from,
+        era_to=root.ads.era_to,
+    )
     # Merging joins whole conformed files by stream copy, which cannot cut a spot
     # short: a trimmed spot would lose its dip and could not join its neighbours.
     # So when every spot in the pool is conformed, trimming is off and a pod lands
@@ -1012,6 +1044,7 @@ def _plan_slot(
             1
             for asset in context.ads
             if asset.era_from is not None
+            and root.ads.era_from <= asset.era_from <= root.ads.era_to
             and asset.era_covers(era_year, root.ads.era_drift_years)
         )
         plan.warnings.append(

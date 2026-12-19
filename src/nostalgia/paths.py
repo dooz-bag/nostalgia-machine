@@ -3,6 +3,12 @@
 Everything is derived from a single project root so the container, the native
 Windows script and the tests all agree on where state lives. Overridable with
 ``NOSTALGIA_ROOT``.
+
+A project can host more than one channel. The original channel (Adult Swim) keeps
+the root layout -- ``config/``, ``data/``, ``playout/`` -- so every existing path
+and test keeps working. Additional channels live under ``config/channels/<id>/``
+and ``channels/<id>/``, with their own bumps, commercials, catalog and playout,
+while sharing the show library, the ErsatzTV lineup and the XMLTV folder.
 """
 
 from __future__ import annotations
@@ -15,6 +21,11 @@ from pathlib import Path
 @dataclass(frozen=True, slots=True)
 class Paths:
     root: Path
+    channel: str | None = None
+    """Channel id for a secondary channel; ``None`` is the root channel."""
+
+    config_override: Path | None = None
+    """Explicit config directory, used when a registry entry points elsewhere."""
 
     @classmethod
     def discover(cls, root: Path | str | None = None) -> "Paths":
@@ -26,21 +37,57 @@ class Paths:
         # src/nostalgia/paths.py -> project root
         return cls(Path(__file__).resolve().parents[2])
 
+    def for_channel(self, channel: str | None, *, config_dir: Path | None = None) -> "Paths":
+        """A view of the same project scoped to one channel."""
+        if channel is None:
+            return Paths(self.root)
+        return Paths(self.root, channel=channel, config_override=config_dir)
+
     @property
-    def config_dir(self) -> Path:
+    def is_root_channel(self) -> bool:
+        return self.channel is None
+
+    @property
+    def root_config_dir(self) -> Path:
+        """The project's top-level ``config/`` (where ``channels.yaml`` lives)."""
         return self.root / "config"
 
     @property
+    def config_dir(self) -> Path:
+        if self.config_override is not None:
+            return Path(self.config_override)
+        if self.channel is None:
+            return self.root / "config"
+        return self.root / "config" / "channels" / self.channel
+
+    @property
     def data_dir(self) -> Path:
-        return self.root / "data"
+        if self.channel is None:
+            return self.root / "data"
+        return self.root / "channels" / self.channel / "data"
 
     @property
     def playout_dir(self) -> Path:
-        return self.root / "playout"
+        if self.channel is None:
+            return self.root / "playout"
+        return self.root / "channels" / self.channel / "playout"
 
     @property
     def xmltv_dir(self) -> Path:
+        """Shared guide folder: one ``{tvg_id}.xml`` per channel."""
         return self.root / "xmltv"
+
+    @property
+    def pending_xmltv_dir(self) -> Path:
+        """Where a staged guide waits before launch.
+
+        The root channel keeps the historical ``xmltv/pending`` location; a
+        secondary channel stages under its own data folder so two channels can
+        never overwrite each other's pending guide.
+        """
+        if self.channel is None:
+            return self.xmltv_dir / "pending"
+        return self.data_dir / "xmltv-pending"
 
     @property
     def ersatztv_dir(self) -> Path:
@@ -68,7 +115,59 @@ class Paths:
 
     @property
     def media_root(self) -> Path:
+        """The shared media tree: shows, imports and every channel's pools."""
         return self.root / "media"
+
+    @property
+    def channel_media_root(self) -> Path:
+        """Where this channel's bumps, commercials and derived files live."""
+        if self.channel is None:
+            return self.media_root
+        return self.media_root / "channels" / self.channel
+
+    @property
+    def bumps_root(self) -> Path:
+        return self.channel_media_root / "bumps"
+
+    @property
+    def commercials_root(self) -> Path:
+        return self.channel_media_root / "commercials"
+
+    @property
+    def idents_root(self) -> Path:
+        return self.channel_media_root / "idents"
+
+    @property
+    def extras_root(self) -> Path:
+        return self.channel_media_root / "extras"
+
+    @property
+    def music_root(self) -> Path:
+        return self.channel_media_root / "music"
+
+    @property
+    def derived_root(self) -> Path:
+        return self.channel_media_root / "derived"
+
+    @property
+    def watermark_root(self) -> Path:
+        return self.derived_root / "watermark"
+
+    @property
+    def conformed_root(self) -> Path:
+        return self.derived_root / "conformed"
+
+    @property
+    def breaks_root(self) -> Path:
+        return self.derived_root / "breaks"
+
+    @property
+    def generated_bumps_root(self) -> Path:
+        return self.bumps_root / "generated"
+
+    @property
+    def imports_root(self) -> Path:
+        return self.media_root / "imports"
 
     def saw(self, path: Path) -> Path:
         """Translate a host path into the path the *streamer* should be told about.
@@ -97,7 +196,12 @@ class Paths:
         return self.media_root.joinpath(*parts)
 
     def ensure_runtime_dirs(self) -> None:
-        for path in (self.data_dir, self.playout_dir, self.xmltv_dir, self.ersatztv_dir):
+        for path in (
+            self.data_dir,
+            self.playout_dir,
+            self.xmltv_dir,
+            self.ersatztv_dir,
+        ):
             path.mkdir(parents=True, exist_ok=True)
 
 

@@ -26,6 +26,12 @@ services:
       # Lets `doctor` confirm the streamer build still honours graphics layers
       # for overlay-mode watermarks. Harmless when it cannot reach Docker.
       NOSTALGIA_STREAMER_CONTAINER: ${STREAMER_CONTAINER:-nostalgia-ersatztv}
+      # Emergency alerts. The poller runs inside the scheduler loop, so these have
+      # to reach the shell that loop runs in -- a value in .env alone is not
+      # enough, because compose only passes what is listed here.
+      ALERTS_ENABLED: ${ALERTS_ENABLED:-false}
+      ALERTS_INTERVAL_SECONDS: ${ALERTS_INTERVAL_SECONDS:-120}
+      PLAN_INTERVAL_SECONDS: ${PLAN_INTERVAL_SECONDS:-21600}
     volumes:
       - ./config:/app/config
       - ${MEDIA_DIR:-./media}:/app/media:ro
