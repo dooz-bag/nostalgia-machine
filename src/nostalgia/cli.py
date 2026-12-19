@@ -1622,19 +1622,48 @@ def _voice_clips(alert, voice_dir: Path) -> list[Path]:
     The voice library is a set of fixed phrases assembled by concatenation, so
     there is no TTS call at runtime and nothing to fail at 3 a.m. Missing clips
     are skipped rather than fatal: a silent alert is still an alert.
+
+    The sentence templates were rendered from their literal text, braces and
+    all, so ``tmpl_weather_warning`` says "has issued a event for place" -- Tom
+    reads ``{event}`` and ``{place}`` as words. The template is therefore only
+    the lead-in; the event and the place are separate clips appended after it.
     """
     if not voice_dir.is_dir():
         return []
-    wanted: list[str] = []
+
+    def clip(name: str) -> Path | None:
+        path = voice_dir / f"{name}.wav"
+        return path if path.is_file() else None
+
+    wanted: list[Path | None] = []
     if alert.kind == "weather":
         slug = alert.headline.lower().replace(" ", "_")
-        wanted = ["tmpl_weather_warning", f"event_{slug}"]
+        wanted = [
+            clip("tmpl_weather_warning"),
+            clip(f"event_{slug}"),
+            clip(f"pref_{_prefecture_slug(alert.area_en)}"),
+        ]
     elif alert.kind == "earthquake":
-        wanted = ["tmpl_quake_report"]
+        wanted = [
+            clip("tmpl_quake_report"),
+            clip(f"pref_{_prefecture_slug(alert.area_en)}"),
+        ]
     elif alert.kind == "tsunami":
-        wanted = ["tmpl_tsunami_forecast"]
-    clips = [voice_dir / f"{name}.wav" for name in wanted]
-    return [clip for clip in clips if clip.is_file()]
+        wanted = [
+            clip("tmpl_tsunami_forecast"),
+            clip(f"pref_{_prefecture_slug(alert.area_en)}"),
+        ]
+    return [path for path in wanted if path is not None]
+
+
+def _prefecture_slug(area_en: str) -> str:
+    """``Tokyo`` -> ``tokyo``, ``Kyoto`` -> ``kyoto``.
+
+    The clips are named after the romaji in the phrase manifest, which is the
+    English name lowercased with no suffix: the manifest carries ``Tokyo`` for
+    東京都, not ``Tokyo To``.
+    """
+    return area_en.strip().lower().replace(" ", "_")
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -25,8 +25,16 @@
     Files or folders to send. A folder is sent under its own name, so
     .\Futurama lands as <Dest>/Futurama/...
 
+.PARAMETER As
+    Rename the single source on the box. Only valid with one -Path, and only
+    for a folder: .\CatDog -As catdog lands as <Dest>/catdog/...
+
 .PARAMETER Dest
     Absolute path on the box. Defaults to /mnt/media/imports.
+
+.PARAMETER Streams
+    Parallel ssh connections. A single connection tops out near 19 MB/s on this
+    LAN; four measured 58 MB/s. Defaults to 4.
 
 .PARAMETER SshHost
     SSH target. Defaults to root@10.36.191.87.
@@ -42,13 +50,21 @@
 
 .EXAMPLE
     .\scripts\push-media.ps1 .\a.mkv .\b.mkv -Dest '/mnt/media/shows/futurama/Season 01'
+
+.EXAMPLE
+    .\scripts\push-media.ps1 '.\CatDog (1998-2005) ...' -As catdog
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0, ValueFromRemainingArguments = $true)]
     [string[]]$Path,
 
+    [string]$As,
+
     [string]$Dest = '/mnt/media/imports',
+
+    [ValidateRange(1, 16)]
+    [int]$Streams = 4,
 
     [string]$SshHost = 'root@10.36.191.87',
 
@@ -80,20 +96,24 @@ $entries = @(
         if ($item.PSIsContainer) {
             $files = @(Get-ChildItem -LiteralPath $item.FullName -Recurse -File)
             [pscustomobject]@{
-                Name   = $item.Name
-                Parent = $parent
-                Files  = $files.Count
-                Bytes  = [double](($files | Measure-Object -Property Length -Sum).Sum)
-                Items  = $files
+                Name     = $item.Name
+                Parent   = $parent
+                Root     = $item.FullName
+                Files    = $files.Count
+                Bytes    = [double](($files | Measure-Object -Property Length -Sum).Sum)
+                Items    = $files
+                IsFolder = $true
             }
         }
         else {
             [pscustomobject]@{
-                Name   = $item.Name
-                Parent = $parent
-                Files  = 1
-                Bytes  = [double]$item.Length
-                Items  = @($item)
+                Name     = $item.Name
+                Parent   = $parent
+                Root     = $item.FullName
+                Files    = 1
+                Bytes    = [double]$item.Length
+                Items    = @($item)
+                IsFolder = $false
             }
         }
     }
@@ -103,6 +123,19 @@ $entries = @(
 $dupes = @($entries | Group-Object Name | Where-Object Count -gt 1)
 if ($dupes.Count -gt 0) {
     throw "two sources share a name and would collide on the box: $($dupes.Name -join ', ')"
+}
+
+if ($As) {
+    if ($entries.Count -ne 1) {
+        throw "-As needs exactly one -Path, got $($entries.Count)"
+    }
+    if (-not $entries[0].IsFolder) {
+        throw "-As only renames a folder; a single file keeps its own name"
+    }
+    if ($As -match '[/\\]') {
+        throw "-As must be a bare name, not a path: $As"
+    }
+    $entries[0].Name = $As
 }
 
 $totalFiles = [int](($entries | Measure-Object -Property Files -Sum).Sum)
@@ -118,49 +151,97 @@ if ($DryRun) {
     return
 }
 
-# Build the archive in a temp file. TarWriter writes UTF-8 names correctly and
-# does not crash on them the way bsdtar does.
-$archive = Join-Path ([IO.Path]::GetTempPath()) ("push-media-{0}.tar" -f [guid]::NewGuid())
-try {
-    $stream = [IO.File]::Create($archive)
-    try {
-        $writer = [System.Formats.Tar.TarWriter]::new($stream, $false)
-        try {
-            foreach ($e in $entries) {
-                foreach ($file in $e.Items) {
-                    $rel = [IO.Path]::GetRelativePath($e.Parent, $file.FullName)
-                    $writer.WriteEntry($file.FullName, ($rel -replace '\\', '/'))
-                }
-            }
-        }
-        finally { $writer.Dispose() }
-    }
-    finally { $stream.Dispose() }
+# One ssh connection per stream. A single connection tops out around 19 MB/s on
+# this LAN regardless of cipher, so the archive is split across several and they
+# run at once -- four streams measured 58 MB/s aggregate.
+$streams = [Math]::Max(1, [Math]::Min($Streams, $totalFiles))
 
-    $quoted = ($entries | ForEach-Object { "'" + ($_.Name -replace "'", "'\''") + "'" }) -join ' '
-    $remote = "set -e; mkdir -p '$Dest'; tar -xf - -C '$Dest'; cd '$Dest'; chown -R 1000:1000 $quoted; echo PUSH_OK"
-
-    $stdout = Join-Path ([IO.Path]::GetTempPath()) ("push-media-{0}.out" -f [guid]::NewGuid())
-    $stderr = Join-Path ([IO.Path]::GetTempPath()) ("push-media-{0}.err" -f [guid]::NewGuid())
-    try {
-        $proc = Start-Process -FilePath 'ssh' -NoNewWindow -Wait -PassThru `
-            -ArgumentList @('-i', $Key, $SshHost, $remote) `
-            -RedirectStandardInput $archive `
-            -RedirectStandardOutput $stdout `
-            -RedirectStandardError $stderr
-
-        $err = (Get-Content $stderr -Raw -ErrorAction SilentlyContinue)
-        if ($proc.ExitCode -ne 0) {
-            if ($err) { Write-Host $err.TrimEnd() }
-            throw "transfer failed (ssh exit $($proc.ExitCode))"
-        }
-    }
-    finally {
-        Remove-Item $stdout, $stderr -ErrorAction SilentlyContinue
+# Flatten to (source file, archive path) pairs, then deal them round-robin so
+# the streams carry roughly equal bytes.
+$work = [System.Collections.Generic.List[object]]::new()
+foreach ($e in $entries) {
+    foreach ($file in $e.Items) {
+        # Relative to the source root, then re-rooted under the (possibly
+        # renamed) entry name.
+        $rel = [IO.Path]::GetRelativePath($e.Root, $file.FullName)
+        $entry = if ($e.IsFolder) { "$($e.Name)/$rel" } else { $e.Name }
+        $work.Add([pscustomobject]@{
+            Source = $file.FullName
+            Entry  = ($entry -replace '\\', '/')
+            Bytes  = [double]$file.Length
+        })
     }
 }
-finally {
-    Remove-Item $archive -ErrorAction SilentlyContinue
+$work = @($work | Sort-Object Bytes -Descending)
+
+$buckets = @(for ($i = 0; $i -lt $streams; $i++) { , [System.Collections.Generic.List[object]]::new() })
+$load = @(for ($i = 0; $i -lt $streams; $i++) { [double]0 })
+foreach ($item in $work) {
+    $target = 0
+    for ($i = 1; $i -lt $streams; $i++) { if ($load[$i] -lt $load[$target]) { $target = $i } }
+    $buckets[$target].Add($item)
+    $load[$target] += $item.Bytes
+}
+
+$quoted = ($entries | ForEach-Object { "'" + ($_.Name -replace "'", "'\''") + "'" }) -join ' '
+$remote = "set -e; mkdir -p '$Dest'; tar -xf - -C '$Dest'; echo PUSH_OK"
+
+# TarWriter writes UTF-8 names correctly and does not crash on them the way
+# bsdtar does. It is fed straight into ssh's stdin, so nothing is buffered to
+# disk on either end.
+$running = @()
+foreach ($bucket in $buckets) {
+    if ($bucket.Count -eq 0) { continue }
+
+    $psi = [Diagnostics.ProcessStartInfo]::new('ssh')
+    foreach ($a in @('-i', $Key, $SshHost, $remote)) { $psi.ArgumentList.Add($a) }
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+
+    $proc = [Diagnostics.Process]::Start($psi)
+    $running += [pscustomobject]@{
+        Process = $proc
+        Stdout  = $proc.StandardOutput.ReadToEndAsync()
+        Stderr  = $proc.StandardError.ReadToEndAsync()
+        Bucket  = $bucket
+    }
+
+    $writer = [System.Formats.Tar.TarWriter]::new($proc.StandardInput.BaseStream, $false)
+    try {
+        foreach ($item in $bucket) { $writer.WriteEntry($item.Source, $item.Entry) }
+    }
+    finally {
+        # TarWriter disposes the stream it was handed, which closes ssh's stdin
+        # and lets the remote tar see EOF.
+        $writer.Dispose()
+    }
+}
+
+$failed = @()
+foreach ($r in $running) {
+    $r.Process.WaitForExit()
+    if ($r.Process.ExitCode -ne 0) {
+        $failed += [pscustomobject]@{
+            Exit   = $r.Process.ExitCode
+            Stderr = $r.Stderr.Result.Trim()
+        }
+    }
+}
+if ($failed.Count -gt 0) {
+    foreach ($f in $failed) {
+        if ($f.Stderr) { Write-Host $f.Stderr }
+    }
+    throw "transfer failed on $($failed.Count) of $($running.Count) stream(s)"
+}
+
+# chown once, after every stream has finished, so no stream races another's
+# directory creation.
+$chown = "chown -R 1000:1000 $quoted"
+& ssh -i $Key $SshHost "cd '$Dest' && $chown"
+if ($LASTEXITCODE -ne 0) {
+    throw "transfer succeeded but chown failed (ssh exit $LASTEXITCODE)"
 }
 
 # Confirm the box sees the same number of files we sent. Kept on one line so

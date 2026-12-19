@@ -423,3 +423,80 @@ def test_poll_queues_what_it_renders(tmp_path: Path):
     assert len(after["pending"]) == 1
     assert after["pending"][0]["headline"] == "Storm Warning"
     assert after["pending"][0]["start_ms"] > 0
+
+
+# --------------------------------------------------------------------- voice
+def _voice_dir(tmp_path: Path, *names: str) -> Path:
+    """A voice library holding exactly *names*, each a valid tiny wav."""
+    folder = tmp_path / "voice"
+    folder.mkdir()
+    for name in names:
+        (folder / f"{name}.wav").write_bytes(b"RIFF" + b"\0" * 60)
+    return folder
+
+
+def _weather_alert(area_en: str = "Tokyo") -> alerts.Alert:
+    return alerts.Alert(
+        kind="weather", issued_ms=0, headline="Storm Warning",
+        headline_ja="暴風警報", area_ja="東京都", area_en=area_en,
+        detail="", crawl="", event_code="SWW", area_code="130010",
+    )
+
+
+def test_voice_plays_the_place_after_the_template(tmp_path: Path):
+    """The template was rendered from its literal text, so it says "a event for
+    place". The event and the prefecture have to follow it as their own clips."""
+    from nostalgia import cli
+
+    voice = _voice_dir(
+        tmp_path, "tmpl_weather_warning", "event_storm_warning", "pref_tokyo"
+    )
+    clips = cli._voice_clips(_weather_alert(), voice)
+
+    assert [c.stem for c in clips] == [
+        "tmpl_weather_warning", "event_storm_warning", "pref_tokyo",
+    ]
+
+
+def test_voice_names_the_actual_prefecture(tmp_path: Path):
+    """A Kanagawa alert must not fall back to the Tokyo clip."""
+    from nostalgia import cli
+
+    voice = _voice_dir(
+        tmp_path, "tmpl_weather_warning", "event_storm_warning",
+        "pref_tokyo", "pref_kanagawa",
+    )
+    clips = cli._voice_clips(_weather_alert("Kanagawa"), voice)
+
+    assert clips[-1].stem == "pref_kanagawa"
+
+
+def test_voice_skips_a_missing_prefecture_rather_than_the_whole_alert(tmp_path: Path):
+    """A silent place is better than a silent alert."""
+    from nostalgia import cli
+
+    voice = _voice_dir(tmp_path, "tmpl_weather_warning", "event_storm_warning")
+    clips = cli._voice_clips(_weather_alert("Okinawa"), voice)
+
+    assert [c.stem for c in clips] == ["tmpl_weather_warning", "event_storm_warning"]
+
+
+def test_voice_quake_names_the_epicentre(tmp_path: Path):
+    from nostalgia import cli
+
+    voice = _voice_dir(tmp_path, "tmpl_quake_report", "pref_ibaraki")
+    quake = alerts.Alert(
+        kind="earthquake", issued_ms=0, headline="Earthquake", headline_ja="地震",
+        area_ja="茨城県", area_en="Ibaraki", detail="", crawl="",
+        event_code="EQW", area_code="080010",
+    )
+
+    assert [c.stem for c in cli._voice_clips(quake, voice)] == [
+        "tmpl_quake_report", "pref_ibaraki",
+    ]
+
+
+def test_voice_is_empty_when_the_library_is_absent(tmp_path: Path):
+    from nostalgia import cli
+
+    assert cli._voice_clips(_weather_alert(), tmp_path / "nope") == []
