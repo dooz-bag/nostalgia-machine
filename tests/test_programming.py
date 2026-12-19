@@ -523,6 +523,33 @@ def test_a_short_episode_gets_a_shorter_slot(config, catalog, paths):
     assert short_episode.duration_ms < length
 
 
+def test_a_near_full_episode_keeps_its_slot(config, catalog):
+    """A 14.6-minute episode must not shrink into a 15-minute slot.
+
+    The shrink rule only looked at whether the episode was shorter than the
+    smaller family. A 14.6-minute episode in a 15-minute slot leaves 25 seconds
+    for a template that asks for five bumps and a fixed 60-second mid-pod, so the
+    planner overruns the slot and the whole day fails validation.
+    """
+    from dataclasses import replace as dataclass_replace
+
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[{"show_id": "futurama", "order": "sequential"}],
+    )
+    slots, placed = programming.build_programmed_day(
+        root, catalog.episodes(), day=DAY
+    )
+    quantum = quantum_ms(root.channel.grid)
+    family_ms = {"short": 15 * 60_000, "half": 30 * 60_000, "hour": 60 * 60_000}
+
+    near_full = dataclass_replace(placed[0].episode, duration_ms=14 * 60_000 + 36_000)
+    entry = dataclass_replace(placed[0], episode=near_full)
+
+    assert programming._slot_length_for(root, entry, family_ms, quantum) == 30 * 60_000
+
+
 def test_a_slot_is_never_shorter_than_one_quantum(config, catalog):
     """A slot below the grid quantum cannot be placed on the day."""
     from dataclasses import replace as dataclass_replace

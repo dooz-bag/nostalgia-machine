@@ -563,8 +563,13 @@ def _slot_length_for(
     which is not a programme. Such an episode gets the smallest family that still
     holds it, so the break stays proportionate.
 
-    An episode longer than the largest family keeps the declared length and is
-    left to the planner's overrun path, which substitutes and says so.
+    "Holds it" has to mean *with room for the break*, not merely longer than the
+    episode. A 14.6-minute episode in a 15-minute slot leaves 25 seconds for a
+    template that asks for five bumps and a fixed 60-second mid-pod, so the
+    planner overruns the slot and the whole day fails validation. The shrink is
+    therefore only taken when the smaller family leaves at least the same
+    proportional break the declared family would have -- a 14-minute episode
+    stays in its 30-minute slot, while a 53-second special still drops to 15.
     """
     declared = family_ms.get(root.shows[entry.show_id].slot, quantum)
     duration = entry.episode.duration_ms
@@ -574,13 +579,44 @@ def _slot_length_for(
         for family in ("short", "half"):
             length = family_ms[family]
             if length < declared and duration < length:
-                return max(length, quantum)
+                candidate = max(length, quantum)
+                if _break_fits(root, entry.show_id, candidate, duration):
+                    return candidate
         return declared
     for family in ("half", "hour"):
         length = family_ms[family]
         if length > declared and duration < length:
             return length
     return declared
+
+
+def _break_fits(root: RootConfig, show_id: str, slot_ms: int, episode_ms: int) -> bool:
+    """Whether the show's break template can be built inside *slot_ms*.
+
+    The template's fixed pieces (``seconds:`` pods) and its bump count are what
+    make a tight slot impossible: a 15-minute slot holding a 14.6-minute episode
+    has 25 seconds of slack, and ``default-half`` asks for a 60-second mid-pod
+    plus five bumps. Checking the template rather than a magic percentage keeps
+    this honest when a channel edits its continuity file.
+    """
+    from .continuity import build_script
+
+    family = root.shows[show_id].slot if show_id in root.shows else "half"
+    template = root.continuity.get(f"default-{family}")
+    if template is None:
+        return True
+    script = build_script(template, episode_ms=episode_ms)
+    fixed = sum(
+        spec.seconds * 1000
+        for spec in script.specs
+        if spec.kind in ("ad_pod", "ident", "extra") and spec.seconds
+    )
+    # A bump is at most 16s in the shipped templates; use the cap the template
+    # itself declares so a channel that raises it is still checked correctly.
+    bump_cap = sum(
+        (spec.max_seconds or 16) * 1000 for spec in script.specs if spec.kind == "bump"
+    )
+    return fixed + bump_cap <= slot_ms - episode_ms
 
 
 def build_programmed_day(
