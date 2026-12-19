@@ -29,7 +29,13 @@ SCHEDULER_CONTAINER = "nostalgia-scheduler"
 
 
 #: Commands that operate on every enabled channel when ``--channel`` is omitted.
-ALL_CHANNEL_COMMANDS = frozenset({"scan", "emit", "doctor", "health"})
+#:
+#: ``health`` is deliberately not here: it is the scheduler container's liveness
+#: probe, and a secondary channel that has no media yet must not make the whole
+#: stack unhealthy (which would also stop the streamer from starting, since it
+#: waits on the scheduler's health). Probe a secondary channel explicitly with
+#: ``--channel <id>``.
+ALL_CHANNEL_COMMANDS = frozenset({"scan", "emit", "doctor"})
 
 
 def _select_channels(

@@ -217,6 +217,32 @@ def test_lineup_lists_every_channel(tmp_path: Path) -> None:
     assert document["output"]["folder"] == "/app/hls"
 
 
+def test_health_probes_only_the_root_channel_by_default(tmp_path: Path) -> None:
+    """A secondary channel with no media yet must not make the stack unhealthy.
+
+    ``health`` is the scheduler container's liveness probe, and the streamer
+    waits on the scheduler being healthy. Iterating every channel here meant a
+    freshly added channel with no playout blocked the whole deployment.
+    """
+    from nostalgia import cli
+
+    _write_root_channel(tmp_path)
+    _write_channel(tmp_path, "cartoon-network", "2", "cartoonnetwork.2")
+    (tmp_path / "config" / "channels.yaml").write_text(
+        """
+channels:
+  - id: adult-swim
+    config: "."
+  - id: cartoon-network
+    config: "channels/cartoon-network"
+""".lstrip(),
+        encoding="utf-8",
+    )
+    paths = Paths(tmp_path)
+    selected = cli._select_channels(paths, None, "health")
+    assert [name for name, _config, _paths in selected] == ["adult-swim"]
+
+
 def test_schedule_map_merges_multiple_channels(tmp_path: Path) -> None:
     first = tmp_path / "one.json"
     second = tmp_path / "two.json"
