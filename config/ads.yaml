@@ -3,10 +3,15 @@ ads:
   # A commercial cannot air again within this window.
   cooldown_hours: 2
 
+  # The channel's hard era window. A spot outside it never airs, even when the
+  # drift below would otherwise reach it. The archive spans 1998-2010.
+  era_from: 1998
+  era_to: 2010
+
   # How far outside an asset's era a commercial may still run. 0 = strictly the
   # same year, 1 = +/- one year. Bump files without an era folder get tagged by
   # `nostalgia tag` or the /bumps page.
-  era_drift_years: 2
+  era_drift_years: 10
 
   # How far a pod may land from its target while still using whole spots. Real
   # commercials run 30.02s or 14.98s; a station plays them as booked, so the pod

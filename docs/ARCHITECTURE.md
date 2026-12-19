@@ -32,6 +32,18 @@ without touching the logic (see `docs/OPTIONS.md`).
 | `ads` | Pod filling: whole-spot tolerance, promo top-up, black-card fallback; multi-spot hint | pure |
 | `plan` | Ties the above into one timeline; enforces invariants | pure |
 | `emit` | Plan → playout JSON, XMLTV, lineup/channel config | writes files |
+
+## Multiple channels
+
+A project can host more than one channel. `config/channels.yaml` lists each
+channel's id and config directory; the root channel (Adult Swim) keeps the
+historical `config/`, `data/` and `playout/` layout, while a secondary channel
+lives under `config/channels/<id>/` and `channels/<id>/` with its own bumps,
+commercials, catalog and playout. The show library, `lineup/` and `xmltv/` are
+shared. `nostalgia --channel <id>` selects one channel; `scan`, `emit`, `doctor`
+and `health` default to every enabled channel. `lineup.json` lists all enabled
+channels, and each channel's `channel.json` points at its own playout folder.
+
 | `mediaimport` | Download → library layout: alias match, filename parse, dry-run plan | pure |
 | `watermark` | The corner bug: card render, placement layer, burn compositing | writes files |
 | `catalog` | Scan, tags, airing history (SQLite) | I/O |

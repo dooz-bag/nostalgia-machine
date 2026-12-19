@@ -1,0 +1,66 @@
+# What generated Cartoon Network bump cards say.
+#
+# Original lines written for this project, not copied from anything that aired.
+# Every line is checked against what its position may truthfully claim by
+# `nostalgia lines check`; keep them short and never use an exclamation mark.
+lines:
+  INTO:
+    - "stay tuned for {show}. it starts in a moment."
+    - "{show} is up next. get comfortable."
+    - "coming up: {show}. no need to go anywhere."
+    - "{show} begins shortly. the remote can stay where it is."
+    - "stay tuned. {show} is about to begin."
+    - "{show} is on its way. we checked twice."
+    - "up next: {show}. it is already scheduled."
+    - "{show}, starting soon. you are in the right place."
+    - "get ready for {show}. it is the next thing."
+    - "stay tuned. {show} is coming up."
+
+  NEXT:
+    - "next: {show}. it is already lined up."
+    - "up next: {show}. no surprises."
+    - "{show} is next. stay where you are."
+    - "after this: {show}. it is on the schedule."
+    - "next up: {show}. we made sure."
+    - "{show} is coming next. it is the only plan."
+    - "still ahead: {show}. nothing has gone wrong."
+    - "next: {show}. same channel, different cartoon."
+    - "{show}, next. it is already queued."
+    - "next: more of this. it is the same as before but later."
+
+  AFTER:
+    - "you just watched {show}. it is over now."
+    - "that was {show}. it has ended."
+    - "{show} has finished. you are free to continue."
+    - "you have just watched {show}. it will not happen again until it does."
+    - "that was {show}. we hope you enjoyed it."
+    - "{show} is finished. we are as relieved as you."
+    - "thank you for watching {show}. this was not a test."
+    - "{show} has concluded. please carry on."
+    - "you watched {show}. it is in your records now."
+    - "that was {show}. you were present for it."
+
+  OUT:
+    - "we now return to {show}. thank you for waiting."
+    - "back to {show}. it did not wait for you."
+    - "returning to {show}, already in progress."
+    - "{show} resumes. the break was necessary, officially."
+    - "we now return to {show}. nothing was missed. probably."
+    - "and now, {show} again."
+    - "{show}, resuming. please act like you never left."
+    - "back to {show}. the interruption is complete."
+    - "we now return to the program. you know the one."
+
+  ANY:
+    - "this is a channel. you are watching it."
+    - "please do not adjust your set. it is working as intended."
+    - "nothing is wrong. this is just what it looks like."
+    - "we are still here. thank you for noticing."
+    - "this card is brought to you by the card before it."
+    - "no part of this was an accident."
+    - "quality television, by the standards of the hour."
+    - "the management would like you to know that things continue."
+    - "please remain calm. the schedule has been kept."
+    - "cartoons are on. this is the normal state."
+
+per_show: {}

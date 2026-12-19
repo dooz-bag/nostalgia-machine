@@ -1,0 +1,17 @@
+# The corner bug: the Cartoon Network logo in the bottom-right of every programme.
+watermark:
+  mode: "overlay"
+
+  # The logo image, resolved relative to this config folder. The text wordmark is
+  # ignored when an image is set.
+  image: "cn-logo.png"
+  text: "CARTOON NETWORK"
+
+  opacity: 0.85
+  margin_x_percent: 2.4
+  margin_y_percent: 4.2
+  width_percent: 8.0
+
+  shows: []
+  except_shows: []
+  skip_when_burned_in: true

@@ -1656,11 +1656,15 @@ def _position_from_name(stem: str) -> str | None:
 
 
 def _era_from_path(path: Path) -> int | None:
-    """Last 195x-204x year found in the path's directories (year folders win)."""
+    """Last year folder found in the path's directories (year folders win).
+
+    Only a directory named exactly as a year counts. A show folder such as
+    ``sealab-2021`` contains a year-shaped token but is not an era, and treating
+    it as one put every card for that show outside the channel's era window.
+    """
     for part in reversed(path.parts[:-1]):
-        match = re.search(r"\b(19[5-9]\d|20[0-4]\d)\b", part)
-        if match:
-            return int(match.group(1))
+        if re.fullmatch(r"(19[5-9]\d|20[0-4]\d)", part):
+            return int(part)
     return None
 
 

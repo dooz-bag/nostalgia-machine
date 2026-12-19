@@ -1,0 +1,27 @@
+# Commercials: pool behaviour and pod targets.
+ads:
+  cooldown_hours: 2
+
+  # The channel's hard era window. The archive spans 1998-2010.
+  era_from: 1998
+  era_to: 2010
+  era_drift_years: 10
+
+  pod_tolerance_ms: 250
+  trim_slop_ms: 1500
+
+  pod_targets:
+    - seconds: 30
+      count: 1
+    - seconds: 60
+      count: 1
+    - seconds: 90
+      count: 1
+
+  merge_breaks: true
+  dip_ms: 100
+  merge_max_minutes: 8
+
+  extras_enabled: false
+  extras_chance: 0.15
+  extras_cooldown_hours: 24

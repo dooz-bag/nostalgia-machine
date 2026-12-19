@@ -209,6 +209,27 @@ def _handler(upstream: str, hls_dir: Path, schedule: ScheduleMap, store: Playbac
     return ProxyHandler
 
 
+def _schedule_maps(paths: Paths) -> list[Path]:
+    """Every channel's live rotation map, so one proxy can serve them all."""
+    from .config import load_channels
+
+    maps: list[Path] = []
+    try:
+        refs = load_channels(paths.root_config_dir)
+    except Exception:  # noqa: BLE001 - fall back to the root channel
+        refs = []
+    for ref in refs:
+        if not ref.enabled:
+            continue
+        if ref.config_dir.resolve() == paths.root_config_dir.resolve():
+            maps.append(paths.root / "data" / "rotation-map.json")
+        else:
+            maps.append(paths.root / "channels" / ref.id / "data" / "rotation-map.json")
+    if not maps:
+        maps.append(paths.data_dir / "rotation-map.json")
+    return maps
+
+
 def main() -> None:
     logging.basicConfig(
         level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -219,7 +240,7 @@ def main() -> None:
         "NOSTALGIA_STREAMER_URL", "http://ersatztv:8409"
     )
     hls_dir = Path(os.environ.get("NOSTALGIA_HLS_DIR", "/app/hls"))
-    schedule = ScheduleMap(paths.data_dir / "rotation-map.json")
+    schedule = ScheduleMap(_schedule_maps(paths))
     store = PlaybackStore(paths.catalog)
     server = ThreadingHTTPServer(
         ("0.0.0.0", int(os.environ.get("TELEMETRY_PORT", "8409"))),

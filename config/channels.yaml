@@ -1,0 +1,17 @@
+# The channel registry.
+#
+# Each entry points at a config directory. The root channel keeps the historical
+# layout (config/, data/, playout/); a secondary channel lives under
+# config/channels/<id>/ and channels/<id>/.
+#
+# `id` is what `nostalgia --channel <id>` and the web UI use. `config` is relative
+# to this file's directory. `enabled: false` keeps a channel's files on disk but
+# skips it in scan/emit/doctor/health and drops it from lineup.json.
+channels:
+  - id: adult-swim
+    config: "."
+    enabled: true
+
+  - id: cartoon-network
+    config: "channels/cartoon-network"
+    enabled: true

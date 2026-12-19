@@ -1,0 +1,31 @@
+# Cartoon Network: the daytime channel.
+channel:
+  name: "Cartoon Network"
+  number: "2"
+  tvg_id: "cartoonnetwork.2"
+  group: "Nostalgia"
+
+  grid:
+    # Cartoon Network launched October 1, 1992.
+    anchor: "1992-10-01"
+    quantum_minutes: 15
+    timezone: "Asia/Tokyo"
+
+  # The year the channel is pretending to be in. 2002 is the turn-of-the-century
+  # Powerhouse era, which is what the owner asked for.
+  era_year: 2002
+
+  horizon_days: 3
+  test_card: ntsc
+
+  # Cartoon Network logo (2004-2010), from Wikimedia Commons.
+  logo: "https://upload.wikimedia.org/wikipedia/commons/8/8e/Cartoon_Network_logo_%282004-2010%29.svg"
+
+encoding:
+  width: 1280
+  height: 720
+  bitrate_kbps: 2500
+  audio_bitrate_kbps: 160
+  accel: null
+
+media_root: "media"

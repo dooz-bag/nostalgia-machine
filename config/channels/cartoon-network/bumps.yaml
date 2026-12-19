@@ -1,0 +1,31 @@
+# Bump behaviour: show-specific synergy.
+#
+# The owner values show-specific cards around the show ("returning to Ed, Edd n
+# Eddy", "next: Dexter's Laboratory") more than a consistent channel theme, so
+# this channel is strict: a card naming the show, a generated card naming the
+# show, or a neutral fallback. A promo for a different show is not eligible.
+bumps:
+  era_from: 1998
+  era_to: 2010
+  era_drift_years: 10
+
+  strictness: strict
+  min_score: 6.0
+
+  # Never deliberately pick a general card when a card naming the show exists.
+  promo_share: 0.0
+
+  # A card about a different show is not a substitute.
+  allow_other_shows: false
+
+  # Another show in the same family is not a substitute either.
+  allow_family: false
+
+  cooldown_hours: 6
+
+  generated:
+    enabled: true
+    max_share: 0.35
+    cache_dir: "bumps/generated"
+    era_year: 2002
+    music_from_bumps: true

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "nostalgia-machine"
 version = "0.1.0"
-description = "A deterministic 24/7 [adult swim] 2001-2008 IPTV channel: scheduler and traffic engine for ErsatzTV Next."
+description = "Deterministic 24/7 IPTV channels (Adult Swim, Cartoon Network): scheduler and traffic engine for ErsatzTV Next."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }

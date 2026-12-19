@@ -1,0 +1,167 @@
+# Era style packs for generated Cartoon Network bumps.
+#
+# The CN City era (2004-2007) and the Powerhouse era (1998-2004) were typographic
+# and character-led; the generated cards are a typographic approximation with a
+# CN wordmark and a position word. Sizes are fractions of the frame.
+artifact: true
+artifact_text: "CN"
+artifact_opacity: 0.32
+artifact_size: 0.030
+artifact_margin_x: 0.035
+artifact_margin_y: 0.115
+artifact_box: true
+
+styles:
+  "1998":
+    name: "Powerhouse launch"
+    font: "Arial"
+    font_size: 0.062
+    colour: "white"
+    uppercase: true
+    tracking: 0.02
+    margin_x: 0.12
+    margin_y: 0.46
+    align: "left"
+    background: "black"
+    letterbox: false
+    vignette: 0.0
+    grain: 0.0
+    hold_ms: 4200
+    fade_ms: 400
+    show_position_word: false
+
+  "2000":
+    name: "Powerhouse"
+    font: "Arial"
+    font_size: 0.060
+    colour: "white"
+    uppercase: true
+    tracking: 0.04
+    margin_x: 0.13
+    margin_y: 0.47
+    align: "left"
+    background: "black"
+    letterbox: false
+    vignette: 0.08
+    grain: 0.04
+    hold_ms: 4200
+    fade_ms: 450
+    show_position_word: true
+
+  "2002":
+    name: "Powerhouse late"
+    font: "Arial"
+    font_size: 0.058
+    colour: "white"
+    uppercase: true
+    tracking: 0.06
+    margin_x: 0.14
+    margin_y: 0.48
+    align: "left"
+    background: "black"
+    letterbox: false
+    vignette: 0.12
+    grain: 0.05
+    hold_ms: 4200
+    fade_ms: 500
+    show_position_word: true
+
+  "2004":
+    name: "CN City"
+    font: "Arial Narrow"
+    font_size: 0.055
+    colour: "white"
+    uppercase: true
+    tracking: 0.08
+    margin_x: 0.16
+    margin_y: 0.50
+    align: "left"
+    background: "black"
+    letterbox: true
+    vignette: 0.18
+    grain: 0.08
+    hold_ms: 4000
+    fade_ms: 600
+    show_position_word: true
+
+  "2006":
+    name: "YES!"
+    font: "Arial"
+    font_size: 0.052
+    colour: "white"
+    uppercase: true
+    tracking: 0.09
+    margin_x: 0.17
+    margin_y: 0.51
+    align: "center"
+    background: "black"
+    letterbox: true
+    vignette: 0.20
+    grain: 0.09
+    hold_ms: 3900
+    fade_ms: 650
+    show_position_word: true
+
+  "2008":
+    name: "Noods"
+    font: "Arial"
+    font_size: 0.050
+    colour: "white"
+    uppercase: true
+    tracking: 0.10
+    margin_x: 0.18
+    margin_y: 0.52
+    align: "center"
+    background: "black"
+    letterbox: true
+    vignette: 0.22
+    grain: 0.10
+    hold_ms: 3800
+    fade_ms: 700
+    show_position_word: true
+
+  "2010":
+    name: "Noods late"
+    font: "Arial"
+    font_size: 0.048
+    colour: "white"
+    uppercase: true
+    tracking: 0.11
+    margin_x: 0.19
+    margin_y: 0.53
+    align: "center"
+    background: "black"
+    letterbox: true
+    vignette: 0.24
+    grain: 0.11
+    hold_ms: 3700
+    fade_ms: 750
+    show_position_word: true
+
+brand:
+  "1998": "CARTOON NETWORK"
+  "2000": "CARTOON NETWORK"
+  "2002": "CARTOON NETWORK"
+  "2004": "CARTOON NETWORK"
+  "2006": "CARTOON NETWORK"
+  "2008": "CARTOON NETWORK"
+  "2010": "CARTOON NETWORK"
+
+position_words:
+  INTO:
+    default: "STAY TUNED"
+    "2004": "COMING UP"
+    "2006": "COMING UP"
+    "2008": "COMING UP"
+    "2010": "COMING UP"
+  OUT:
+    default: "WE NOW RETURN TO"
+    "2006": "WE'LL BE RIGHT BACK"
+    "2008": "WE'LL BE RIGHT BACK"
+    "2010": "WE'LL BE RIGHT BACK"
+  AFTER:
+    default: "YOU JUST WATCHED"
+  NEXT:
+    default: "NEXT"
+  ANY:
+    default: "NEXT"

@@ -1,0 +1,36 @@
+# What decides the schedule for Cartoon Network.
+programming:
+  mode: lineup
+  lineup:
+  - show_id: ed-edd-n-eddy
+    order: random
+  - show_id: the-powerpuff-girls
+    order: random
+  - show_id: courage-the-cowardly-dog
+    order: random
+  - show_id: dexters-laboratory
+    order: random
+  - show_id: codename-kids-next-door
+    order: random
+  - show_id: samurai-jack
+    order: random
+  - show_id: teen-titans
+    order: random
+  - show_id: the-grim-adventures-of-billy-and-mandy
+    order: random
+  - show_id: johnny-bravo
+    order: random
+  - show_id: catdog
+    order: random
+  shuffle_shows:
+  - ed-edd-n-eddy
+  - the-powerpuff-girls
+  - courage-the-cowardly-dog
+  - dexters-laboratory
+  - codename-kids-next-door
+  - samurai-jack
+  - teen-titans
+  - the-grim-adventures-of-billy-and-mandy
+  - johnny-bravo
+  - catdog
+  shuffle_order: by_season

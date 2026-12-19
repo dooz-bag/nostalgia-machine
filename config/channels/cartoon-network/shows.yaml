@@ -1,0 +1,106 @@
+# The Cartoon Network roster.
+#
+# The core five the owner asked for, plus the shows they added. All are 22-minute
+# (`half`) shows. Measure after scan and adjust if a show's median episode
+# disagrees.
+shows:
+  ed-edd-n-eddy:
+    title: "Ed, Edd n Eddy"
+    folder: shows/ed-edd-n-eddy
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Ed Edd n Eddy", "Ed, Edd n Eddy", "EEE"]
+    order: episode
+    weight: 1.2
+
+  the-powerpuff-girls:
+    title: "The Powerpuff Girls"
+    folder: shows/the-powerpuff-girls
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Powerpuff Girls", "PPG"]
+    order: episode
+    weight: 1.2
+
+  courage-the-cowardly-dog:
+    title: "Courage the Cowardly Dog"
+    folder: shows/courage-the-cowardly-dog
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Courage", "Courage the Cowardly Dog"]
+    order: episode
+    weight: 1.2
+
+  dexters-laboratory:
+    title: "Dexter's Laboratory"
+    folder: shows/dexters-laboratory
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Dexter's Lab", "Dexter"]
+    order: episode
+    weight: 1.2
+
+  codename-kids-next-door:
+    title: "Codename: Kids Next Door"
+    folder: shows/codename-kids-next-door
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Kids Next Door", "KND"]
+    order: episode
+    weight: 1.2
+
+  samurai-jack:
+    title: "Samurai Jack"
+    folder: shows/samurai-jack
+    family: action
+    slot: half
+    eligibility: always
+    aliases: ["Samurai Jack"]
+    order: episode
+    weight: 1.0
+
+  teen-titans:
+    title: "Teen Titans"
+    folder: shows/teen-titans
+    family: action
+    slot: half
+    eligibility: always
+    aliases: ["Teen Titans"]
+    order: episode
+    weight: 1.0
+
+  the-grim-adventures-of-billy-and-mandy:
+    title: "The Grim Adventures of Billy & Mandy"
+    folder: shows/the-grim-adventures-of-billy-and-mandy
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Billy and Mandy", "Grim Adventures", "Billy & Mandy"]
+    order: episode
+    weight: 1.0
+
+  johnny-bravo:
+    title: "Johnny Bravo"
+    folder: shows/johnny-bravo
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Johnny Bravo"]
+    order: episode
+    weight: 1.0
+
+  catdog:
+    title: "CatDog"
+    folder: shows/catdog
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["CatDog"]
+    order: episode
+    weight: 1.0
+

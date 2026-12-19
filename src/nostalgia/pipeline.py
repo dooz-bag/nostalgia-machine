@@ -868,20 +868,21 @@ def write_project_lineup(config: RootConfig, paths: Paths) -> Path:
     The lineup lists every enabled channel in the registry, so building one
     channel never drops the other from the streamer's playlist.
     """
-    write_channel_config(
-        EmitPaths(paths.playout_dir, paths.xmltv_dir),
-        channel_number=config.channel.number,
-        width=config.encoding.width,
-        height=config.encoding.height,
-        bitrate_kbps=config.encoding.bitrate_kbps,
-        audio_bitrate_kbps=config.encoding.audio_bitrate_kbps,
-        config_dir=paths.ersatztv_dir,
-        accel=config.encoding.accel,
-    )
     entries: list[dict] = []
     for ref in load_channels(paths.root_config_dir):
         if not ref.enabled:
             continue
+        ref_paths = channel_paths(paths, ref)
+        write_channel_config(
+            EmitPaths(ref_paths.playout_dir, ref_paths.xmltv_dir),
+            channel_number=ref.config.channel.number,
+            width=ref.config.encoding.width,
+            height=ref.config.encoding.height,
+            bitrate_kbps=ref.config.encoding.bitrate_kbps,
+            audio_bitrate_kbps=ref.config.encoding.audio_bitrate_kbps,
+            config_dir=paths.ersatztv_dir,
+            accel=ref.config.encoding.accel,
+        )
         entries.append(
             lineup_entry(
                 channel_number=ref.config.channel.number,
@@ -1090,7 +1091,12 @@ def doctor(config: RootConfig, catalog: Catalog, paths: Paths) -> list[tuple[str
             findings.append(("warn", "scheduler", "no successful live emit recorded"))
 
     active_playout = live_day_for(
-        Roots.of(paths.playout_dir, paths.xmltv_dir), int(time.time() * 1000)
+        Roots.of(
+            paths.playout_dir,
+            paths.xmltv_dir,
+            pending_xmltv_dir=paths.pending_xmltv_dir,
+        ),
+        int(time.time() * 1000),
     )
     if active_playout is None:
         findings.append(("warn", "scheduler", "no readable live playout covers now"))

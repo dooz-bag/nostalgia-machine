@@ -1,0 +1,50 @@
+# Weekday programming for Cartoon Network.
+#
+# A 24-hour daytime channel: classic cartoons overnight, the core shows through
+# the day, action in the afternoon, and a prime-time block. Every daypart starts
+# on a grid boundary and spans whole slots.
+days:
+  - name: weekday
+    days: [mon, tue, wed, thu, fri]
+    dayparts:
+      - start: "00:00"
+        end: "06:00"
+        title: "Overnight Classics"
+        family: half
+        shows: [ed-edd-n-eddy, the-powerpuff-girls, dexters-laboratory]
+
+      - start: "06:00"
+        end: "09:00"
+        title: "Morning Cartoons"
+        family: half
+        shows: [ed-edd-n-eddy, the-powerpuff-girls, dexters-laboratory]
+
+      - start: "09:00"
+        end: "12:00"
+        title: "Morning Block"
+        family: half
+        shows: [courage-the-cowardly-dog, codename-kids-next-door, johnny-bravo]
+
+      - start: "12:00"
+        end: "15:00"
+        title: "Midday"
+        family: half
+        shows: [the-grim-adventures-of-billy-and-mandy, catdog, johnny-bravo]
+
+      - start: "15:00"
+        end: "18:00"
+        title: "Afternoon Action"
+        family: half
+        shows: [samurai-jack, teen-titans, catdog]
+
+      - start: "18:00"
+        end: "21:00"
+        title: "Evening"
+        family: half
+        shows: [ed-edd-n-eddy, the-powerpuff-girls, dexters-laboratory, codename-kids-next-door]
+
+      - start: "21:00"
+        end: "00:00"
+        title: "Late Night"
+        family: half
+        shows: [courage-the-cowardly-dog, the-grim-adventures-of-billy-and-mandy, johnny-bravo]

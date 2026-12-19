@@ -956,6 +956,35 @@ happen), and a pool ready but switched off.
 
 ## 2. Configure the channel
 
+### Adding a second channel
+
+The project ships with two channels: Adult Swim (channel 1, the root config) and
+Cartoon Network (channel 2, under `config/channels/cartoon-network/`). The
+registry is `config/channels.yaml`:
+
+```yaml
+channels:
+  - id: adult-swim
+    config: "."
+    enabled: true
+  - id: cartoon-network
+    config: "channels/cartoon-network"
+    enabled: true
+```
+
+Run a command against one channel with `--channel`:
+
+```powershell
+.\run.ps1 scan --channel cartoon-network
+.\run.ps1 doctor --channel cartoon-network
+.\run.ps1 emit --channel cartoon-network
+```
+
+`scan`, `emit`, `doctor` and `health` default to every enabled channel when
+`--channel` is omitted. The web UI for Cartoon Network is `web-cn` (port 8100);
+Adult Swim stays on `web` (port 8099). Prepare the Cartoon Network media with
+`scripts\prepare-cartoon-network.ps1` (run with `-DryRun` first).
+
 Edit `config/channel.yaml`:
 
 ```yaml

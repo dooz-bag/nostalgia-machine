@@ -3,6 +3,11 @@
 # How many cards air and exactly where lives in continuity.yaml; the "Bump
 # placement" panels on the /bumps page edit it without hand-writing segments.
 bumps:
+  # The channel's hard era window. A card outside it never airs, even when the
+  # drift below would otherwise reach it. The archive spans 1998-2010.
+  era_from: 1998
+  era_to: 2010
+
   # strict   -> only a bump naming the right show, or nothing
   # semi     -> the right show, else a promo for another show, else neutral
   # off      -> also tolerate a card that fits the moment poorly
@@ -40,7 +45,7 @@ bumps:
   # different depths (every card in this archive predates 2004, while commercials
   # are filed by year folder), so one shared number compromised both. 0 = same
   # year only. Untagged cards always stay eligible.
-  era_drift_years: 1
+  era_drift_years: 10
 
   generated:
     # Render typographic cards for slots the real pool cannot fill.

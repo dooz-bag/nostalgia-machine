@@ -588,6 +588,12 @@ SETTINGS: tuple[SettingsFile, ...] = (
                         default="overlay",
                     ),
                     Field("text", "Mark text", default="[adult swim]"),
+                    Field(
+                        "image",
+                        "Logo image",
+                        help="Optional PNG to composite instead of the text wordmark. "
+                        "Relative to the channel's config folder.",
+                    ),
                 ),
             ),
             Section(

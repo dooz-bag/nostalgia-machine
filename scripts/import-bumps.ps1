@@ -59,6 +59,9 @@ param(
     [int]$MinSeconds = 3,
     [int]$MaxSeconds = 30,
     [string]$FileFormat = '.mp4',
+    [string]$Era = '',
+    [string]$EraTo = '',
+    [string]$Show = '',
     [switch]$DryRun
 )
 
@@ -92,10 +95,31 @@ $roster = [ordered]@{
     'sealab-2021'            = @('SEALAB')
     'futurama'               = @('FUTURAMA')
     'king-of-the-hill'       = @('KING_OF_THE_HILL', 'KING OF THE HILL', 'KOTH')
+    # Cartoon Network City-era filename tokens (dbdex, dbedd, dbppg, ...).
+    'ed-edd-n-eddy'          = @('DBEDD', 'ED_EDD', 'ED EDD', 'EEE')
+    'the-powerpuff-girls'    = @('DBPPG', 'POWERPUFF', 'PPG')
+    'courage-the-cowardly-dog' = @('COURAGE')
+    'dexters-laboratory'     = @('DBDEX', 'DEXTER')
+    'codename-kids-next-door' = @('DBKND', 'KIDS_NEXT_DOOR', 'KND')
+    'the-grim-adventures-of-billy-and-mandy' = @('DBUMP_GRIM', 'GRIM', 'BILLY')
+    'teen-titans'            = @('DB_TEEN', 'TEEN_TITANS', 'TEEN TITANS')
+    'fosters-home-for-imaginary-friends' = @('FOSTER')
+    'camp-lazlo'             = @('LAZLO')
+    'ben-10'                 = @('BEN_10', 'BEN 10')
+    'hi-hi-puffy-amiyumi'    = @('PUFFY')
+    'my-gym-partners-a-monkey' = @('MY_GYM', 'GYM_PARTNER')
+    'the-life-and-times-of-juniper-lee' = @('JUNIPER')
+    'scooby-doo'             = @('DB_SCO', 'SCOOBY', 'SCOO')
+    'tom-and-jerry'          = @('DB_TOM', 'TOM_AND_JERRY', 'TOM AND JERRY')
+    'duck-dodgers'           = @('DB_DUC', 'DUCK_DODGERS', 'DUCK DODGERS')
+    'justice-league'         = @('DB_JUST', 'JUSTICE_LEAGUE', 'JUSTICE LEAGUE')
+    'mucha-lucha'            = @('DBMXLR', 'MUCHA_LUCHA', 'MUCHA LUCHA')
+    'cow-and-chicken'        = @('DB_COW', 'COW_AND_CHICKEN', 'COW AND CHICKEN')
 }
 
 function Get-Subject {
     param([string]$Name)
+    if ($Show) { return $Show }
     $upper = $Name.ToUpperInvariant()
     foreach ($showId in $roster.Keys) {
         foreach ($token in $roster[$showId]) {
@@ -127,9 +151,10 @@ function Get-Era {
     <#
         A year *prefix* only, e.g. `2003_HowTo___ATHF_Next`. A year anywhere else
         in the name is usually the subject of a bump ("1980 vs 2012 Activities"),
-        not the air date, so it is not used.
+        not the air date, so it is not used. `-Era` forces one for a whole import.
     #>
     param([string]$Name)
+    if ($Era) { return [int]$Era }
     if ($Name -match '^(19\d\d|20\d\d)_') {
         $year = [int]$Matches[1]
         if ($year -ge 1995 -and $year -le 2010) { return $year }
@@ -148,6 +173,7 @@ function Write-Sidecar {
     if ($Subject) { $payload.subject = $Subject }
     if ($Position) { $payload.position = $Position }
     if ($null -ne $Era) { $payload.era = $Era; $payload.era_to = $Era }
+    if ($EraTo) { $payload.era_to = [int]$EraTo }
 
     $json = $payload | ConvertTo-Json
     Set-Content -Path "$MediaPath.tags.json" -Value $json -Encoding utf8

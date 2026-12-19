@@ -12,9 +12,10 @@ You bring the media. Nothing here downloads anything — it reads the folders yo
 already have and builds a schedule from them. It's for your own copies, on your own
 network.
 
-It's a personal project, built to run one channel well. It isn't a Plex plugin, it
-isn't multi-channel, and it won't find shows for you. Bug reports and accuracy
-fixes are very welcome.
+It's a personal project, built to run a small set of channels well: the original
+[adult swim] channel and a Cartoon Network daytime channel. It isn't a Plex
+plugin and it won't find shows for you. Bug reports and accuracy fixes are very
+welcome.
 
 ```mermaid
 flowchart LR
@@ -261,8 +262,10 @@ to build a "what if [adult swim] picked it up in 2004" timeline:
 
 | File | Controls |
 |---|---|
+| `config/channels.yaml` | The channel registry: which channels exist and where their config lives |
 | `config/channel.yaml` | Name, number, grid, timezone, plan horizon, encode |
 | `config/shows.yaml` | The roster: folders, slot family, airing windows, weights |
+| `config/channels/<id>/` | A secondary channel's own config (Cartoon Network lives here) |
 | `config/days/*.yaml` | Dayparts: which shows run at which hours, slot family, optional `template:` |
 | `config/continuity.yaml` | Break structure: bumps, pods (`share`/`seconds`), mid-rolls — the *shape*, not the length |
 | `config/ads.yaml` | Pod targets, era drift, pod tolerance, trim slop, extras breaks, smooth breaks |
@@ -403,7 +406,7 @@ docs/            SETUP (nearly everything), ARCHITECTURE, OPTIONS, TAGGING
 media/           your content (never committed)
 playout/         generated playout JSON (never committed)
 xmltv/           generated guide data (never committed)
-lineup/          lineup.json + channels/<n>/channel.json for the streamer
+channels/        secondary channel data and playout (channels/<id>/)
 hls/             ErsatzTV's transcode output (never committed)
 data/            SQLite catalog + confirmed tags (never committed)
 tests/           invariants, determinism, and end-to-end plan checks

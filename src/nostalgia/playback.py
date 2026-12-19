@@ -10,7 +10,7 @@ from bisect import bisect_right
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, Iterator
+from typing import TYPE_CHECKING, Iterable, Iterator, Sequence
 
 if TYPE_CHECKING:
     from .plan import Plan
@@ -136,31 +136,46 @@ def parse_hls_segment_times(playlist: str) -> dict[str, int]:
 
 
 class ScheduleMap:
-    def __init__(self, path: Path):
-        self.path = path
-        self._mtime_ns: int | None = None
+    """The live schedule for one or more channels.
+
+    A multi-channel project writes one ``rotation-map.json`` per channel, so the
+    map accepts a list of paths and merges their rows by channel number. A single
+    path keeps the original behaviour.
+    """
+
+    def __init__(self, path: Path | Sequence[Path]):
+        self.paths: tuple[Path, ...] = (
+            (path,) if isinstance(path, (str, os.PathLike)) else tuple(path)
+        )
+        self._mtimes: dict[Path, int | None] = {}
         self._rows: dict[str, list[dict[str, object]]] = {}
         self._starts: dict[str, list[int]] = {}
         self._lock = threading.Lock()
 
+    def _current_mtimes(self) -> dict[Path, int | None]:
+        mtimes: dict[Path, int | None] = {}
+        for path in self.paths:
+            try:
+                mtimes[path] = path.stat().st_mtime_ns
+            except FileNotFoundError:
+                mtimes[path] = None
+        return mtimes
+
     def find(self, channel: str, timestamp_ms: int) -> dict[str, object] | None:
         with self._lock:
-            try:
-                mtime_ns = self.path.stat().st_mtime_ns
-            except FileNotFoundError:
+            mtimes = self._current_mtimes()
+            if mtimes != self._mtimes:
                 self._rows = {}
-                self._starts = {}
-                self._mtime_ns = None
-                return None
-            if mtime_ns != self._mtime_ns:
-                self._rows = {}
-                for row in _read_schedule_rows(self.path):
-                    self._rows.setdefault(str(row["channel"]), []).append(row)
+                for path in self.paths:
+                    for row in _read_schedule_rows(path):
+                        self._rows.setdefault(str(row["channel"]), []).append(row)
+                for rows in self._rows.values():
+                    rows.sort(key=lambda row: int(row["start_ms"]))
                 self._starts = {
                     key: [int(row["start_ms"]) for row in rows]
                     for key, rows in self._rows.items()
                 }
-                self._mtime_ns = mtime_ns
+                self._mtimes = mtimes
 
             rows = self._rows.get(channel, [])
             starts = self._starts.get(channel, [])

@@ -107,6 +107,8 @@ class WatermarkLook:
     """What the mark looks like. Fractions of the output frame, so it scales."""
 
     text: str = "[adult swim]"
+    image: str | None = None
+    """Optional logo image (PNG) to composite instead of the text wordmark."""
     font: str = WANTED_FONT
     font_size: float = 0.033
     """Font size as a fraction of frame height. Small: it is a corner bug."""
@@ -137,6 +139,7 @@ class WatermarkLook:
         """
         return WatermarkLook(
             text=self.text,
+            image=self.image,
             font=self.font,
             font_size=_clamp(self.font_size, 0.008, 0.12),
             colour=self.colour,
@@ -697,6 +700,16 @@ def composite(
 
     card = card_asset(look, width=probe_width, height=probe_height, ffmpeg=binary)
     placement = build_filtergraph(look, width=probe_width, height=probe_height)
+    if look.image:
+        # The image card is the logo at its native size; scale it to the same
+        # fraction of the frame that the overlay path asks the streamer for.
+        placement = (
+            f"[1:v]scale={max(1, round(probe_width * look.width_percent / 100))}:-1[mark];"
+            f"[0:v][mark]{placement}[v]"
+        )
+        graph = placement
+    else:
+        graph = f"[0:v][1:v]{placement}[v]"
     temporary = target.with_name(f".{target.name}.part{target.suffix}")
     command = [
         binary,
@@ -708,7 +721,7 @@ def composite(
         "-i",
         str(card),
         "-filter_complex",
-        f"[0:v][1:v]{placement}[v]",
+        graph,
         "-map",
         "[v]",
         "-map",
@@ -830,6 +843,8 @@ def card_asset(
     the *streamer* can read it: it only mounts the media tree.
     """
     look = look.normalized()
+    if look.image:
+        return image_asset(look, ffmpeg=ffmpeg, cache_dir=cache_dir)
     card_width, card_height = card_size(look, width=width, height=height)
     key = (
         f"{abs(hash((look, card_width, card_height, str(resolve_mark_font(look.font)))))}"
@@ -844,6 +859,38 @@ def card_asset(
         render_text_card(
             look, target, width=card_width, height=card_height, ffmpeg=ffmpeg
         )
+    _CARD_CACHE[key] = target
+    return target
+
+
+def image_asset(
+    look: WatermarkLook,
+    *,
+    ffmpeg: str | None = None,
+    cache_dir: Path | str | None = None,
+) -> Path:
+    """The logo card, copied once per (image, mtime, size).
+
+    The image is used as-is: the streamer scales the card to ``width_percent``
+    of the frame, and the burn path scales it to the same fraction. Caching by
+    mtime and size means replacing the logo file invalidates the card without a
+    manual cache clear.
+    """
+    look = look.normalized()
+    if not look.image:
+        raise WatermarkError("no watermark image configured")
+    source = Path(look.image)
+    if not source.is_file():
+        raise WatermarkError(f"watermark image not found: {source}")
+    stat = source.stat()
+    key = f"image-{abs(hash((str(source.resolve()), stat.st_mtime_ns, stat.st_size)))}.png"
+    if key in _CARD_CACHE and _CARD_CACHE[key].is_file():
+        return _CARD_CACHE[key]
+    directory = Path(cache_dir) if cache_dir else Path(tempfile.gettempdir()) / "nostalgia-mark"
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / key
+    if not target.is_file():
+        target.write_bytes(source.read_bytes())
     _CARD_CACHE[key] = target
     return target
 
@@ -1025,6 +1072,7 @@ def look_from_config(config) -> WatermarkLook:
     """
     return WatermarkLook(
         text=config.text,
+        image=getattr(config, "image", None),
         font=config.font,
         font_size=config.font_size,
         colour=config.colour,
@@ -1062,6 +1110,7 @@ __all__ = [
     "composite_library",
     "graphics_layer",
     "has_burned_in_mark",
+    "image_asset",
     "look_from_config",
     "render_text_card",
     "rule_from_config",

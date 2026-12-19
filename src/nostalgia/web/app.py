@@ -794,13 +794,33 @@ def _test_card(card: str = "ntsc") -> str:
 
 
 
-def _page(title: str, body: str, *, active: str = "", card: str = "ntsc") -> str:
+def _brand(config: RootConfig) -> str | None:
+    """The header wordmark for a channel, or ``None`` for the original look."""
+    name = config.channel.name.strip()
+    if name.lower() == "adult swim":
+        return None
+    return name
+
+
+def _page(
+    title: str,
+    body: str,
+    *,
+    active: str = "",
+    card: str = "ntsc",
+    brand: str | None = None,
+) -> str:
     def nav(href: str, label: str) -> str:
         cls = ' class="active"' if href == active else ""
         return f'<a href="{href}"{cls}>{label}</a>'
 
     crt_class = "crt pal" if card == "pal" else "crt"
     standard = "EBU PAL" if card == "pal" else "SMPTE ECR 1-1978 NTSC"
+    heading = (
+        f'<span class="bracket">[</span>adult swim<span class="bracket">]</span> machine'
+        if brand is None
+        else f"{brand} machine"
+    )
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -810,7 +830,7 @@ def _page(title: str, body: str, *, active: str = "", card: str = "ntsc") -> str
 <div class="{crt_class}">
 {_test_card(card)}
 <header>
-  <h1><span class="bracket">[</span>adult swim<span class="bracket">]</span> machine</h1>
+  <h1>{heading}</h1>
   <nav>{nav("/", "On now")}{nav("/schedule", "Schedule")}{nav("/bumps", "Bump review")}{nav("/commercials", "Commercials")}{nav("/rotation", "Rotation")}{nav("/imports", "Import media")}{nav("/lines", "Lines")}{nav("/config", "Config")}</nav>
 </header>
 <main>
@@ -1003,6 +1023,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                         f'<p class="label">run: nostalgia scan &amp;&amp; nostalgia emit</p></div>',
                         active="/",
                         card=_card(config),
+                        brand=_brand(config),
                     )
                 )
 
@@ -1081,7 +1102,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
     <span><i style="background:var(--pluge-hi)"></i>pluge +4</span>
   </div>
 </div>"""
-        return _render(_page("On now", body, active="/", card=_card(config)))
+        return _render(_page("On now", body, active="/", card=_card(config), brand=_brand(config)))
 
     @app.post("/skip")
     def skip(request: Request, slot: str = Form(...)) -> Any:
@@ -1213,6 +1234,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 launched=launched,
                 error=error,
                 paths=paths,
+                brand=_brand(current),
             )
         )
 
@@ -1288,6 +1310,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     _episodes(paths),
                     card=_card(current),
                     error=str(exc),
+                    brand=_brand(current),
                 )
             )
 
@@ -1393,7 +1416,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 _bumps_body(_reload(config, paths), paths, saved=saved, built=built)
                 + '<div class="card"><p class="empty">Every bump has a confirmed subject.</p></div>'
             )
-            return _render(_page("Bumpers", body, active="/bumps", card=_card(config)))
+            return _render(_page("Bumpers", body, active="/bumps", card=_card(config), brand=_brand(config)))
 
         positions = ("", "INTO", "OUT", "NEXT", "AFTER")
         cards = []
@@ -1438,7 +1461,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             + '<h2 class="category">Review queue</h2>'
             + body
         )
-        return _render(_page("Bumpers", body, active="/bumps", card=_card(config)))
+        return _render(_page("Bumpers", body, active="/bumps", card=_card(config), brand=_brand(config)))
 
     @app.post("/bumps/{key:path}")
     def confirm(
@@ -1475,7 +1498,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 built=built,
                 error=error,
             )
-        return _render(_page("Commercials", body, active="/commercials", card=_card(current)))
+        return _render(_page("Commercials", body, active="/commercials", card=_card(current), brand=_brand(current)))
 
     @app.get("/rotation", response_class=HTMLResponse)
     def rotation(period: str = "30d") -> Any:
@@ -1490,7 +1513,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 period=period,
                 playback=playback,
             )
-        return _render(_page("Rotation", body, active="/rotation", card=_card(current)))
+        return _render(_page("Rotation", body, active="/rotation", card=_card(current), brand=_brand(current)))
 
     @app.get("/imports", response_class=HTMLResponse)
     def imports_page(
@@ -1519,7 +1542,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 f'<p class="hint">Schedule update: {_h(built)}. '
                 '<a href="/schedule">Open Schedule</a>.</p>'
             )
-        return _render(_page("Media import", body, active="/imports", card=_card(current)))
+        return _render(_page("Media import", body, active="/imports", card=_card(current), brand=_brand(current)))
 
     @app.post("/imports/analyze")
     def analyze_import(request: Request, filename: str = Form(...)) -> Any:
@@ -1535,6 +1558,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     imports_web.imports_body(paths, current, error=str(exc)),
                     active="/imports",
                     card=_card(current),
+                    brand=_brand(current),
                 ),
                 status_code=400,
             )
@@ -1578,7 +1602,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 '<a href="/schedule">Open Schedule</a>.</p>'
             )
         return _render(
-            _page("Review cut clips", body, active="/imports", card=_card(current))
+            _page("Review cut clips", body, active="/imports", card=_card(current), brand=_brand(current))
         )
 
     @app.post("/imports/cut")
@@ -1608,6 +1632,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                         imports_web.imports_body(paths, current, error=str(exc)),
                         active="/imports",
                         card=_card(current),
+                        brand=_brand(current),
                     ),
                     status_code=400,
                 )
@@ -1626,6 +1651,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     ),
                     active="/imports",
                     card=_card(current),
+                    brand=_brand(current),
                 ),
                 status_code=400,
             )
@@ -1660,7 +1686,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 exc = MediaImportError(f"{exc} {listing_exc}")
             body = imports_web.review_queue_body(clips, current, error=str(exc))
             return HTMLResponse(
-                _page("Review cut clips", body, active="/imports", card=_card(current)),
+                _page("Review cut clips", body, active="/imports", card=_card(current), brand=_brand(current)),
                 status_code=400,
             )
         if classification == "trash":
@@ -1698,6 +1724,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     imports_web.imports_body(paths, current, error=str(exc)),
                     active="/imports",
                     card=_card(current),
+                    brand=_brand(current),
                 ),
                 status_code=404,
             )
@@ -1708,6 +1735,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 imports_web.imports_body(paths, current, analysis=analysis, error=error),
                 active="/imports",
                 card=_card(current),
+                brand=_brand(current),
             )
         )
 
@@ -1749,6 +1777,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                         imports_web.imports_body(paths, current, error=str(exc)),
                         active="/imports",
                         card=_card(current),
+                        brand=_brand(current),
                     ),
                     status_code=400,
                 )
@@ -1773,6 +1802,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     ),
                     active="/imports",
                     card=_card(current),
+                    brand=_brand(current),
                 ),
                 status_code=400,
             )
@@ -1798,6 +1828,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     ),
                     active="/imports",
                     card=_card(current),
+                    brand=_brand(current),
                 ),
                 status_code=500,
             )
@@ -1817,7 +1848,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
     def lines_page(saved: str = "", error: str = "") -> Any:
         current = _reload(config, paths)
         body = lines_web.lines_body(current, paths, saved=saved, error=error)
-        return _render(_page("Lines", body, active="/lines", card=_card(current)))
+        return _render(_page("Lines", body, active="/lines", card=_card(current), brand=_brand(current)))
 
     @app.post("/lines/{action}")
     async def lines_action(action: str, request: Request) -> Any:
@@ -1941,6 +1972,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 built=built,
                 error=error,
                 launched=launched,
+                brand=_brand(config),
             )
         )
 
@@ -1973,7 +2005,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             _restore(paths, before)
             fail_progress(request, "Settings were rejected")
             return _render(
-                _config_page(_reload(config, paths), paths, card=_card(config), error=str(exc))
+                _config_page(_reload(config, paths), paths, card=_card(config), error=str(exc), brand=_brand(config))
             )
         except ConfigError as exc:
             _restore(paths, before)
@@ -1984,7 +2016,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     paths,
                     card=_card(config),
                     error=f"That would leave the config invalid, so nothing was saved:\n{exc}",
-                )
+                    brand=_brand(config),
+            )
             )
         except OSError as exc:
             _restore(paths, before)
@@ -1995,7 +2028,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     paths,
                     card=_card(config),
                     error=f"Settings could not be saved; no changes were kept: {exc}",
-                )
+                    brand=_brand(config),
+            )
             )
 
         names = [f"{title} ({len(changed)})" for title, changed in written]
@@ -2297,6 +2331,7 @@ def _schedule_page(
     error: str = "",
     launched: str = "",
     paths: Paths | None = None,
+    brand: str | None = None,
 ) -> str:
     """The schedule editor.
 
@@ -2495,7 +2530,13 @@ def _schedule_page(
   then switches to the new schedule.</p>
 </div>
 """
-    return _page("Schedule", body, active="/schedule", card=card)
+    return _page(
+        "Schedule",
+        body,
+        active="/schedule",
+        card=card,
+        brand=brand if brand is not None else _brand(config),
+    )
 
 
 def _config_page(
@@ -2508,6 +2549,7 @@ def _config_page(
     built: str = "",
     error: str = "",
     launched: str = "",
+    brand: str | None = None,
 ) -> str:
     """The settings editor: every editable field in every file, grouped by purpose.
 
@@ -2581,7 +2623,13 @@ def _config_page(
   <div class="save-bar bottom">{save_button}</div>
 </form>"""
     )
-    return _page("Config", "".join(body), active="/config", card=card)
+    return _page(
+        "Config",
+        "".join(body),
+        active="/config",
+        card=card,
+        brand=brand if brand is not None else _brand(config),
+    )
 
 
 def _settings_panel(
