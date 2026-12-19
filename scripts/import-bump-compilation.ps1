@@ -49,7 +49,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Source,
 
-    [string]$Dest = 'media\channels\cartoon-network\bumps',
+    [string]$Dest = 'media/channels/cartoon-network/bumps',
     [string]$Show = '',
     [int]$Era = 0,
     [int]$EraTo = 0,
@@ -157,7 +157,7 @@ function Get-ProbeDuration {
 
 function Get-SceneCuts {
     param([string]$Path, [double]$Duration)
-    $log = & $ffmpeg -hide_banner -nostdin -i $Path -filter:v "select='gt(scene\,$SceneThreshold)',showinfo" -an -f null NUL 2>&1
+    $log = & $ffmpeg -hide_banner -nostdin -i $Path -filter:v "select='gt(scene\,$SceneThreshold)',showinfo" -an -f null - 2>&1
     $cuts = [System.Collections.Generic.List[double]]::new()
     $cuts.Add(0.0)
     foreach ($line in $log) {

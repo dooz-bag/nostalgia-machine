@@ -45,9 +45,9 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $root = Split-Path -Parent $PSScriptRoot
-$bumpsDest = Join-Path $root 'media\channels\cartoon-network\bumps'
-$adsDest = Join-Path $root 'media\channels\cartoon-network\commercials'
-$logoPath = Join-Path $root 'config\channels\cartoon-network\cn-logo.png'
+$bumpsDest = Join-Path $root 'media/channels/cartoon-network/bumps'
+$adsDest = Join-Path $root 'media/channels/cartoon-network/commercials'
+$logoPath = Join-Path $root 'config/channels/cartoon-network/cn-logo.png'
 $work = Join-Path ([System.IO.Path]::GetTempPath()) 'nostalgia-cn'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
@@ -74,7 +74,7 @@ function Get-ArchiveFile {
     New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
     $url = "https://archive.org/download/$Identifier/$([uri]::EscapeDataString($file.name))"
     Write-Host "   downloading $($file.name) ($([math]::Round([int64]$file.size / 1MB, 1)) MB)" -ForegroundColor DarkGray
-    curl.exe -s -L --retry 2 --retry-delay 2 --max-time 3600 -o $target $url
+    & curl -s -L --retry 2 --retry-delay 2 --max-time 3600 -o $target $url
 }
 
 # -- 1. CN City master ------------------------------------------------------

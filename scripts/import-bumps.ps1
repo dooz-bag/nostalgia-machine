@@ -54,7 +54,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Source,
 
-    [string]$Dest = 'media\bumps',
+    [string]$Dest = 'media/bumps',
     [int]$MaxNeutral = 400,
     [int]$MinSeconds = 3,
     [int]$MaxSeconds = 30,

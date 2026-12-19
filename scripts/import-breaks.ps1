@@ -80,7 +80,7 @@ param(
     [string]$FromFolder,
 
     [int]$Year,
-    [string]$Dest = 'media\commercials',
+    [string]$Dest = 'media/commercials',
     [int]$Limit = 0,
     [int]$MinSeconds = 8,
     [int]$MaxSeconds = 65,
@@ -227,7 +227,7 @@ function Save-Remote {
     if ((Test-Path $Target) -and (Get-Item $Target).Length -gt 0) { return $Target }
 
     # How big is it, and does it support ranges?
-    $head = curl.exe -sIL -o NUL -w '%{http_code} %{size_download} %{header_json}' --max-time 60 $Url 2>&1
+    $head = curl -sIL -o /dev/null -w '%{http_code} %{size_download} %{header_json}' --max-time 60 $Url 2>&1
     $size = 0
     $rangeOk = $false
     $headText = ($head | Out-String)
@@ -237,7 +237,7 @@ function Save-Remote {
     if ($size -le 0 -or -not $rangeOk -or $Streams -le 1) {
         # Plain sequential download.
         for ($attempt = 1; $attempt -le 3; $attempt++) {
-            curl.exe -s -L --retry 2 --retry-delay 2 --max-time 1800 -o $Target $Url
+            curl -s -L --retry 2 --retry-delay 2 --max-time 1800 -o $Target $Url
             if ((Test-Path $Target) -and (Get-Item $Target).Length -gt 0) { return $Target }
             Start-Sleep -Seconds (2 * $attempt)
         }
@@ -258,7 +258,7 @@ function Save-Remote {
             # Careful with parameter names here: PowerShell splats an array after a
             # native command, so a variable called $u would be rendered as -u and
             # swallow the URL.
-            & curl.exe -s -L --retry 3 --retry-delay 2 --max-time 1800 `
+            & curl -s -L --retry 3 --retry-delay 2 --max-time 1800 `
                 -r "${rangeStart}-${rangeEnd}" -o $outPath $srcUrl
             if (Test-Path $outPath) { (Get-Item $outPath).Length } else { 0 }
         } -ArgumentList $Url, $start, $end, $partPath
@@ -293,7 +293,7 @@ function Save-Remote {
 
 function Get-SceneCuts {
     param([string]$Source, [double]$Threshold, [double]$DurationSeconds)
-    $log = & $ffmpeg -hide_banner -nostdin -i $Source -filter:v "select='gt(scene\,$Threshold)',showinfo" -an -f null NUL 2>&1
+    $log = & $ffmpeg -hide_banner -nostdin -i $Source -filter:v "select='gt(scene\,$Threshold)',showinfo" -an -f null - 2>&1
     $cuts = [System.Collections.Generic.List[double]]::new()
     $cuts.Add(0.0)
     foreach ($line in $log) {
