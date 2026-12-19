@@ -25,7 +25,11 @@ bumps:
 
   generated:
     enabled: true
-    max_share: 0.35
+    # Higher than the Adult Swim default: the archive has no CN City collections
+    # for Johnny Bravo, CatDog, Doug or Cow and Chicken, so a generated card
+    # naming the show is the only show-specific option for those four. The owner
+    # values show-specific cards over a consistent neutral theme.
+    max_share: 0.6
     cache_dir: "bumps/generated"
     era_year: 2002
     music_from_bumps: true
