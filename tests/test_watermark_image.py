@@ -48,6 +48,88 @@ def test_missing_image_raises(tmp_path: Path) -> None:
         image_asset(look, cache_dir=tmp_path / "cache")
 
 
+def test_a_relative_image_resolves_against_the_config_dir(tmp_path: Path) -> None:
+    """A secondary channel's logo lives beside its watermark.yaml.
+
+    Nothing resolved the relative path, so `cn-logo.png` was looked up in the
+    process working directory, the overlay card failed, and the channel aired
+    with no corner bug at all.
+    """
+    from nostalgia.config import load_config
+
+    config_dir = tmp_path / "config" / "channels" / "cartoon-network"
+    (config_dir / "days").mkdir(parents=True)
+    (config_dir / "channel.yaml").write_text(
+        """
+channel:
+  name: "Cartoon Network"
+  number: "2"
+  tvg_id: "cartoonnetwork.2"
+  grid:
+    anchor: "1992-10-01"
+    quantum_minutes: 15
+    timezone: "Asia/Tokyo"
+  horizon_days: 1
+media_root: "media"
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (config_dir / "shows.yaml").write_text(
+        """
+shows:
+  futurama:
+    folder: shows/futurama
+    family: sitcom
+    slot: half
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (config_dir / "continuity.yaml").write_text(
+        """
+continuity:
+  default-short:
+    name: "Short"
+    segments:
+      - kind: episode
+  default-half:
+    name: "Half"
+    segments:
+      - kind: episode
+  default-hour:
+    name: "Hour"
+    segments:
+      - kind: episode
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (config_dir / "days" / "everyday.yaml").write_text(
+        """
+days:
+  - name: everyday
+    days: [mon, tue, wed, thu, fri, sat, sun]
+    dayparts:
+      - start: "00:00"
+        end: "00:00"
+        title: "All day"
+        family: half
+        shows: [futurama]
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (config_dir / "watermark.yaml").write_text(
+        """
+watermark:
+  mode: "overlay"
+  image: "cn-logo.png"
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    config = load_config(config_dir)
+
+    assert config.watermark.image == str((config_dir / "cn-logo.png").resolve())
+
+
 def test_look_from_config_carries_the_image() -> None:
     class _Config:
         text = "CARTOON NETWORK"

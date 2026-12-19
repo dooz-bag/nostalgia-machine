@@ -880,7 +880,15 @@ def load_config(config_dir: Path) -> RootConfig:
         payload["bumps"] = raw_bumps.get("bumps", raw_bumps)
     raw_watermark = load("watermark.yaml", required=False)
     if raw_watermark:
-        payload["watermark"] = raw_watermark.get("watermark", raw_watermark)
+        watermark = dict(raw_watermark.get("watermark", raw_watermark))
+        # The image is documented as relative to the channel's config directory,
+        # but nothing resolved it: a secondary channel's `cn-logo.png` was looked
+        # up in the process working directory, so the overlay card silently
+        # failed and the channel aired with no corner bug at all.
+        image = watermark.get("image")
+        if image and not Path(image).is_absolute():
+            watermark["image"] = str((config_dir / image).resolve())
+        payload["watermark"] = watermark
     raw_programming = load("programming.yaml", required=False)
     if raw_programming:
         payload["programming"] = raw_programming.get("programming", raw_programming)
