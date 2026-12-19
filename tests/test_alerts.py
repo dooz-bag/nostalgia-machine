@@ -296,6 +296,46 @@ def test_splice_keeps_the_entry_pending_for_the_next_rebuild(tmp_path: Path):
     assert _splice_alerts(again, config, paths) == 1
 
 
+def test_poll_stamps_a_start_time_emit_can_still_use(tmp_path: Path):
+    """The poller and the emitter run on different intervals.
+
+    An alert stamped at poll time is already past by the time emit looks at it,
+    and `_splice_alerts` drops anything whose moment has gone -- silently, which
+    looks exactly like the feature not working.
+    """
+    from nostalgia import cli
+
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+    (paths.data_dir / "alerts.json").write_text(
+        json.dumps({"aired": [], "pending": []}), encoding="utf-8"
+    )
+
+    now = int(time.time() * 1000)
+    fresh = alerts.Alert(
+        kind="weather", issued_ms=now - 60_000, headline="Storm Warning",
+        headline_ja="暴風警報", area_ja="東京都", area_en="Tokyo",
+        detail="", crawl="", event_code="SWW", area_code="130010",
+    )
+    original = alerts.poll
+    alerts.poll = lambda thresholds, **kwargs: [fresh]
+    try:
+        args = type("Args", (), {"alerts_command": "poll", "dry_run": False,
+                                 "force": False})()
+        cli._cmd_alerts(args, config, paths)
+    finally:
+        alerts.poll = original
+
+    entry = json.loads((paths.data_dir / "alerts.json").read_text())["pending"][0]
+    # Still in the future when emit runs, so the splice does not drop it.
+    assert entry["start_ms"] > now
+    assert entry["start_ms"] <= now + cli.ALERT_LEAD_MS + 5_000
+
+
 def test_splice_ignores_a_missing_file(tmp_path: Path):
     library = tmp_path / "lib"
     library.mkdir()

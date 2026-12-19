@@ -39,8 +39,11 @@ services:
       - ./playout:/app/playout
       - ./xmltv:/app/xmltv
       - ./lineup:/app/lineup
+      # Secondary channels keep their own data and playout under channels/<id>/.
+      - ./channels:/app/channels
       # The bump renderer writes here, so the media mount must expose it.
       - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated
+      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated
       # The watermark card is rendered here (overlay mode). It has to live under
       # media/ -- the streamer mounts only that tree, so a card in data/ is
       # written but never readable by the process that composites it -- yet the
@@ -51,6 +54,7 @@ services:
       # a directory the streamer never sees, and every item then fails its probe
       # with "No such file or directory" and falls back to black.
       - ${MEDIA_DIR:-./media}/derived:/app/media/derived
+      - ${MEDIA_DIR:-./media}/channels/cartoon-network/derived:/app/media/channels/cartoon-network/derived
     # Regenerate the plan on a loop. `emit` is idempotent, so re-running is safe
     # and is what keeps the horizon rolling without a restart.
     command:
@@ -67,12 +71,28 @@ services:
           # then emit splices it in. Polling has to be much more frequent than
           # planning -- a bulletin is only useful for a few minutes -- so the two
           # run on separate intervals inside this one loop.
+          #
+          # The poller reports whether it queued anything, and only then does the
+          # loop emit immediately. Emitting every two minutes would rebuild the
+          # whole horizon 720 times a day for nothing; emitting only on the
+          # six-hour plan tick would mean an alert waits hours to air, by which
+          # point it is stale.
+          queued=0
           if [ "$${ALERTS_ENABLED:-false}" = "true" ]; then
-            nost_run alerts poll || echo "alerts poll failed; continuing"
+            if nost_run alerts poll; then
+              queued=$$(nost_run alerts pending-count 2>/dev/null || echo 0)
+            else
+              echo "alerts poll failed; continuing"
+            fi
           fi
-          # emit is idempotent, so re-running it is what keeps the horizon
-          # rolling without ever restarting the streamer.
-          nost_run emit || echo "emit failed; retrying"
+          # The horizon still has to roll on its own schedule, so emit runs when
+          # an alert is waiting *or* when the plan tick is due.
+          ticks=$${ticks:-0}
+          if [ "$$queued" != "0" ] || [ "$$ticks" -le 0 ]; then
+            nost_run emit || echo "emit failed; retrying"
+            ticks=$${PLAN_TICKS:-180}
+          fi
+          ticks=$$((ticks - 1))
           if [ "$${ALERTS_ENABLED:-false}" = "true" ]; then
             sleep "$${ALERTS_INTERVAL_SECONDS:-120}"
           else
@@ -110,12 +130,15 @@ services:
       - ./playout:/app/playout
       - ./xmltv:/app/xmltv
       - ./lineup:/app/lineup
+      - ./channels:/app/channels
       - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated
+      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated
       # Saving a setting replans from here, and replanning renders the watermark
       # card into media/derived. Without this the media tree stays read-only and
       # every save reports "saved, but replanning failed: Read-only file system".
       # Follows MEDIA_DIR for the same reason as the scheduler's copy above.
       - ${MEDIA_DIR:-./media}/derived:/app/media/derived
+      - ${MEDIA_DIR:-./media}/channels/cartoon-network/derived:/app/media/channels/cartoon-network/derived
     healthcheck:
       # A TCP connect, not a page fetch. The page renders a full day's schedule and
       # the first request after a config change rebuilds it; polling that on a timer
@@ -128,6 +151,42 @@ services:
         - |
           import socket
           socket.create_connection(("127.0.0.1", 8099), timeout=5).close()
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+  web-cn:
+    build: .
+    container_name: nostalgia-web-cn
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Tokyo}
+      NOSTALGIA_CONTAINER_ROOT: /app
+    command: ["--root", "/app", "serve", "--channel", "cartoon-network", "--host", "0.0.0.0", "--port", "8100"]
+    ports:
+      - "${WEB_CN_PORT:-8100}:8100"
+    volumes:
+      - ./config:/app/config
+      - ${MEDIA_DIR:-./media}:/app/media:ro
+      - ./media/imports:/app/media/imports
+      - ./data:/app/data
+      - ./playout:/app/playout
+      - ./xmltv:/app/xmltv
+      - ./lineup:/app/lineup
+      - ./channels:/app/channels
+      - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated
+      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated
+      - ${MEDIA_DIR:-./media}/derived:/app/media/derived
+      - ${MEDIA_DIR:-./media}/channels/cartoon-network/derived:/app/media/channels/cartoon-network/derived
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import socket
+          socket.create_connection(("127.0.0.1", 8100), timeout=5).close()
       interval: 1m
       timeout: 10s
       retries: 3
@@ -149,9 +208,11 @@ services:
       # A :ro mount here makes it crash-loop with "io error Read-only file system".
       - ./lineup:/app/config
       - ./playout:/app/playout:ro
+      - ./channels:/app/channels:ro
       - ./xmltv:/app/xmltv:ro
       - ${MEDIA_DIR:-./media}:/app/media:ro
       - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated:ro
+      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated:ro
       # HLS output. The one folder the streamer must *write*, so it is a named
       # volume rather than a bind mount: a bind mount to a folder that does not
       # yet exist is created root-owned and the channel then dies with
@@ -193,7 +254,9 @@ services:
     ports:
       - "${ETV_PORT:-8409}:8409"
     volumes:
+      - ./config:/app/config:ro
       - ./data:/app/data
+      - ./channels:/app/channels:ro
       - hls:/app/hls:ro
     depends_on:
       ersatztv:

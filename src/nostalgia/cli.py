@@ -28,6 +28,50 @@ from .probe import ProbeError
 SCHEDULER_CONTAINER = "nostalgia-scheduler"
 
 
+#: Commands that operate on every enabled channel when ``--channel`` is omitted.
+ALL_CHANNEL_COMMANDS = frozenset({"scan", "emit", "doctor", "health"})
+
+
+def _select_channels(
+    paths: Paths, channel_id: str | None, command: str
+) -> list[tuple[str, object, Paths]]:
+    """Resolve the channel(s) a command should run against.
+
+    ``--channel`` picks one registry entry. Without it, the all-channel commands
+    iterate every enabled channel, and every other command uses the root channel
+    so a single-channel project behaves exactly as it always did.
+    """
+    from .config import load_channels
+    from .pipeline import channel_paths
+
+    try:
+        refs = load_channels(paths.root_config_dir)
+    except ConfigError:
+        # `health` is the container's liveness probe: it must answer even when a
+        # config file is broken, so it falls back to the root channel's playout.
+        if command == "health":
+            return [("root", None, paths)]
+        raise
+    if channel_id:
+        matches = [ref for ref in refs if ref.id == channel_id]
+        if not matches:
+            available = ", ".join(ref.id for ref in refs)
+            raise ConfigError(
+                f"unknown channel {channel_id!r}; available: {available}"
+            )
+        refs = matches
+    elif command in ALL_CHANNEL_COMMANDS:
+        refs = [ref for ref in refs if ref.enabled]
+    else:
+        root = [
+            ref
+            for ref in refs
+            if ref.config_dir.resolve() == paths.root_config_dir.resolve()
+        ]
+        refs = root or [ref for ref in refs if ref.enabled][:1]
+    return [(ref.id, ref.config, channel_paths(paths, ref)) for ref in refs]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -37,10 +81,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     paths = Paths.discover(args.root)
-    if args.command == "health":
-        return _cmd_health(args, None, paths)
+    channel_id = getattr(args, "channel", None) or getattr(args, "serve_channel", None)
     try:
-        config = load_config(paths.config_dir)
+        channels = _select_channels(paths, channel_id, args.command)
     except ConfigError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -50,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         "plan": _cmd_plan,
         "emit": _cmd_emit,
         "doctor": _cmd_doctor,
+        "health": _cmd_health,
         "conform": _cmd_conform,
         "lines": _cmd_lines,
         "music": _cmd_music,
@@ -64,14 +108,22 @@ def main(argv: list[str] | None = None) -> int:
         "serve": _cmd_serve,
     }[args.command]
 
-    try:
-        return handler(args, config, paths)
-    except (BuildError, ConfigError, ProbeError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    except KeyboardInterrupt:
-        print("interrupted", file=sys.stderr)
-        return 130
+    exit_code = 0
+    for index, (name, config, channel_paths) in enumerate(channels):
+        if len(channels) > 1:
+            if index:
+                print()
+            print(f"== {name} ==")
+        try:
+            code = handler(args, config, channel_paths)
+        except (BuildError, ConfigError, ProbeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            code = 1
+        except KeyboardInterrupt:
+            print("interrupted", file=sys.stderr)
+            return 130
+        exit_code = max(exit_code, code)
+    return exit_code
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -80,6 +132,11 @@ def _parser() -> argparse.ArgumentParser:
         description="Deterministic 24/7 [adult swim] channel: scheduler and traffic engine.",
     )
     parser.add_argument("--root", default=None, help="project root (default: auto-detect)")
+    parser.add_argument(
+        "--channel",
+        default=None,
+        help="channel id from config/channels.yaml (default: all for scan/emit/doctor/health, else the root channel)",
+    )
     sub = parser.add_subparsers(dest="command")
 
     scan_cmd = sub.add_parser("scan", help="scan media folders into the catalog")
@@ -278,6 +335,11 @@ def _parser() -> argparse.ArgumentParser:
         "status", help="what has aired recently, and what is pending"
     )
 
+    alerts_sub.add_parser(
+        "pending-count",
+        help="how many alerts are waiting to be spliced (for the scheduler loop)",
+    )
+
     import_cmd = sub.add_parser(
         "import", help="file a downloaded show into media/shows/<show-id>/Season NN/"
     )
@@ -332,6 +394,12 @@ def _parser() -> argparse.ArgumentParser:
     serve_cmd.add_argument("--host", default="127.0.0.1")
     serve_cmd.add_argument("--port", type=int, default=8099)
     serve_cmd.add_argument("--reload", action="store_true")
+    serve_cmd.add_argument(
+        "--channel",
+        dest="serve_channel",
+        default=None,
+        help="channel id to serve (default: the root channel)",
+    )
 
     return parser
 
@@ -1284,6 +1352,13 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
             )
         return 0
 
+    if command == "pending-count":
+        # Machine-readable, for the scheduler loop: it decides whether to emit
+        # immediately or wait for the next plan tick.
+        state = _alerts_state(paths)
+        print(len(state.get("pending") or []))
+        return 0
+
     if command == "status":
         state = _alerts_state(paths)
         aired = state.get("aired", [])
@@ -1369,7 +1444,12 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
                 "path": str(target),
                 # When the alert may take the channel. `emit` splices it at the
                 # first boundary at or after this, so it is never mid-item.
-                "start_ms": now_ms,
+                #
+                # Deliberately *not* `now`: the poller and the emitter run on
+                # different intervals, so an alert stamped at poll time is already
+                # past by the time emit looks at it and gets dropped silently.
+                # Stamping it slightly ahead gives emit a window to act in.
+                "start_ms": now_ms + ALERT_LEAD_MS,
             }
         )
         print(f"  rendered {target.name}")
@@ -1384,6 +1464,15 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
         _write_alerts_state(paths, state)
         print(f"\n{len(rendered)} alert(s) ready. Run 'emit' to splice them in.")
     return 0
+
+
+#: How far ahead of the poll an alert is allowed to start.
+#:
+#: The poller and the emitter run on different intervals (2 minutes and 6 hours
+#: by default), so an alert stamped at poll time is already past by the time emit
+#: looks at it. This gives emit a window to act in without letting a stale
+#: bulletin interrupt the channel hours later.
+ALERT_LEAD_MS = 5 * 60_000
 
 
 def _alerts_state(paths: Paths) -> dict:
