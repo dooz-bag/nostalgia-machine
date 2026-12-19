@@ -234,6 +234,7 @@ class PlanContext:
         *,
         config_dir: Path | None = None,
         media_root: Path | None = None,
+        generated_dir: Path | None = None,
     ) -> "PlanContext":
         all_assets = catalog.assets(("bump", "ad", "ident", "extra"))
         bumps = [asset for asset in all_assets if asset.kind == "bump"]
@@ -247,13 +248,17 @@ class PlanContext:
         if era_file is not None and not era_file.is_file():
             era_file = None
 
-        generated_dir = None
         music_dirs: tuple[Path, ...] = ()
         if media_root is not None:
             from .music import music_roots
 
-            generated_dir = media_root / "bumps" / "generated"
             music_dirs = tuple(music_roots(media_root))
+        # A secondary channel keeps its rendered cards under its own bumps tree
+        # (``media/channels/<id>/bumps/generated``). Falling back to the shared
+        # ``media/bumps/generated`` put Cartoon Network's cards in Adult Swim's
+        # folder, where the channel's own scan never saw them.
+        if generated_dir is None and media_root is not None:
+            generated_dir = media_root / "bumps" / "generated"
         lines_file = (config_dir / "bump-lines.yaml") if config_dir else None
 
         return cls(

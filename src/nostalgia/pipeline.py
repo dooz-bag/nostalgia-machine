@@ -667,7 +667,11 @@ def build(
         )
 
     context = PlanContext.load(
-        config, catalog, config_dir=paths.config_dir, media_root=paths.media_root
+        config,
+        catalog,
+        config_dir=paths.config_dir,
+        media_root=paths.media_root,
+        generated_dir=paths.generated_bumps_root,
     )
     if not context.rings:
         raise BuildError(

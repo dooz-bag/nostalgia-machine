@@ -828,7 +828,11 @@ def _run_build(args, config, paths: Paths, *, emit: bool, show: bool, quiet: boo
             catalog.set_json_state("scheduler_emit", status)
         context = (
             PlanContext.load(
-                config, catalog, config_dir=paths.config_dir, media_root=paths.media_root
+                config,
+                catalog,
+                config_dir=paths.config_dir,
+                media_root=paths.media_root,
+                generated_dir=paths.generated_bumps_root,
             )
             if show
             else None
@@ -1067,7 +1071,11 @@ def _cmd_bumps(args, config, paths: Paths) -> int:
 
     with Catalog(paths.catalog) as catalog:
         context = PlanContext.load(
-            config, catalog, config_dir=paths.config_dir, media_root=paths.media_root
+            config,
+            catalog,
+            config_dir=paths.config_dir,
+            media_root=paths.media_root,
+            generated_dir=paths.generated_bumps_root,
         )
         try:
             assets = render_generated_bumps(
