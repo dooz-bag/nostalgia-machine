@@ -12,6 +12,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ffmpeg \
         fonts-liberation \
+        fonts-ipaexfont-gothic \
         tzdata \
     && rm -rf /var/lib/apt/lists/*
 

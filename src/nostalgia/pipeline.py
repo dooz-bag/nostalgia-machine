@@ -11,6 +11,7 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable
@@ -38,7 +39,7 @@ from .emit import (
 )
 from .grid import GridError, build_day, day_bounds_ms, is_dst_transition_day
 from .mergebreaks import MergedRun, merge_plan, prune_merged
-from .plan import Plan, PlanContext, PlanError, build_plan
+from .plan import Plan, PlanContext, PlanError, PlannedItem, build_plan
 from .paths import Paths
 from .playback import schedule_rows, write_schedule_map
 from .skip import (
@@ -511,6 +512,100 @@ def scan(
     )
 
 
+def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
+    """Insert any pending alert into *plan*, at the next natural boundary.
+
+    The streamer spawns one ffmpeg per item and re-reads the playout only when
+    that ffmpeg exits, so an alert can never interrupt what is on air. It goes in
+    at the end of the current item, which is the earliest honest moment.
+
+    The alert is a real file under ``media/derived/alerts``, so it is spliced in as
+    an ordinary item rather than a graphics layer: the streamer only mounts the
+    media tree, and a lavfi item cannot carry a per-item overlay.
+    """
+    from .alerts import AlertError, select
+
+    state_path = paths.data_dir / "alerts.json"
+    if not state_path.is_file():
+        return 0
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+
+    pending = state.get("pending") or []
+    if not pending:
+        return 0
+
+    now_ms = _now_ms()
+    horizon_ms = now_ms + config.alerts.max_age_minutes * 60_000
+    inserted = 0
+    live: list[dict] = []
+    for entry in pending:
+        path = Path(entry.get("path", ""))
+        start_ms = int(entry.get("start_ms", 0))
+        # Keep the entry until its moment has passed. `emit` rebuilds the whole day
+        # from scratch, so clearing the list here would drop the alert on the next
+        # rebuild -- it has to stay pending and be re-spliced every time.
+        if start_ms + config.alerts.duration_seconds * 1000 < now_ms:
+            continue
+        live.append(entry)
+        if not path.is_file():
+            continue
+        if start_ms > horizon_ms:
+            continue
+        # The earliest boundary at or after the alert's start.
+        boundary = next(
+            (item.end_ms for item in plan.items if item.end_ms >= start_ms), None
+        )
+        if boundary is None:
+            continue
+        duration_ms = config.alerts.duration_seconds * 1000
+        if boundary + duration_ms > plan.day_end_ms:
+            continue
+        alert_item = PlannedItem(
+            item_id=f"{plan.day:%Y%m%d}-alert-{inserted:02d}",
+            kind="alert",
+            start_ms=boundary,
+            end_ms=boundary + duration_ms,
+            asset_key=f"alert:{entry.get('key', 'unknown')}",
+            path=str(path),
+            title=entry.get("headline", "Emergency Alert"),
+            subtitle=entry.get("area", ""),
+            note="JMA bulletin relayed as EAS",
+            # In the guide as well as on screen. The whole point of emitting both
+            # from one object is that they cannot disagree, and an alert that
+            # pre-empts a programme is exactly the kind of thing a viewer looks up.
+            guide=True,
+        )
+        # Shift everything at or after the boundary, so nothing overlaps and the
+        # guide keeps agreeing with the screen. `PlannedItem` is frozen, so the
+        # list is rebuilt rather than mutated in place.
+        shifted: list[PlannedItem] = []
+        for item in plan.items:
+            if item.start_ms >= boundary:
+                shifted.append(
+                    replace(
+                        item,
+                        start_ms=item.start_ms + duration_ms,
+                        end_ms=item.end_ms + duration_ms,
+                    )
+                )
+            else:
+                shifted.append(item)
+        shifted.append(alert_item)
+        shifted.sort(key=lambda item: item.start_ms)
+        plan.items = shifted
+        inserted += 1
+
+    if inserted:
+        # Only drop entries whose moment has passed; the rest stay pending so the
+        # next rebuild splices them again.
+        state["pending"] = live
+        state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    return inserted
+
+
 def build(
     config: RootConfig,
     catalog: Catalog,
@@ -658,6 +753,12 @@ def build(
                 if separator:
                     last_episodes[show_id] = item.asset_key
         result.warnings.extend(plan.warnings)
+        if config.alerts.enabled:
+            spliced = _splice_alerts(plan, config, paths)
+            if spliced:
+                result.warnings.append(
+                    f"{day}: {spliced} emergency alert(s) spliced into the schedule"
+                )
         result.fallbacks += len(plan.bump_fallbacks)
         result.fallback_reasons.extend(plan.bump_fallback_reasons)
 

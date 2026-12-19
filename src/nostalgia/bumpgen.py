@@ -565,6 +565,21 @@ FONT_FILES: dict[str, tuple[str, ...]] = {
     "tahoma": ("tahoma.ttf",),
     "dejavu sans": ("DejaVuSans.ttf",),
     "liberation sans": ("LiberationSans-Regular.ttf",),
+    # Monospace. The classic EAS card is a character generator, so a monospace
+    # face is the whole look. Liberation Mono ships in the scheduler image and is
+    # metric-compatible with Courier New; Consolas is the closest match on Windows.
+    "liberation mono": ("LiberationMono-Bold.ttf", "LiberationMono-Regular.ttf"),
+    "consolas": ("consolab.ttf", "consola.ttf"),
+    "courier new": ("courbd.ttf", "cour.ttf"),
+    "dejavu sans mono": ("DejaVuSansMono-Bold.ttf", "DejaVuSansMono.ttf"),
+    # Japanese. IPAex Gothic is 3.3 MB and is what the scheduler image installs;
+    # the Windows faces are here so a card can be rendered on the host too.
+    "ipaexgothic": ("ipaexg.ttf",),
+    "ipaex gothic": ("ipaexg.ttf",),
+    "yu gothic": ("YuGothB.ttc", "YuGothR.ttc"),
+    "meiryo": ("meiryob.ttc", "meiryo.ttc"),
+    "ms gothic": ("msgothic.ttc",),
+    "noto sans cjk jp": ("NotoSansCJK-Bold.ttc", "NotoSansCJK-Regular.ttc"),
 }
 
 

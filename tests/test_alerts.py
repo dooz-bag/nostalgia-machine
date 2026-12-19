@@ -1,0 +1,385 @@
+"""Emergency alerts: decisions, the SAME header, and the splice.
+
+The feeds are not fetched here. Every test works from a literal payload shaped
+like the real one, so the suite stays offline and deterministic -- which is the
+same reason the poller writes a file instead of being called during emit.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from nostalgia import alerts
+from nostalgia.config import load_config
+from nostalgia.paths import Paths
+from nostalgia.pipeline import _splice_alerts
+from nostalgia.plan import Plan, PlannedItem
+
+
+# ------------------------------------------------------------------ fixtures
+def _quake(origin: str, *, anm: str, mag: str, maxi: str,
+           prefectures: dict[str, str]) -> dict:
+    return {
+        "at": origin,
+        "anm": anm,
+        "en_anm": anm,
+        "mag": mag,
+        "maxi": maxi,
+        "int": [{"code": code, "maxi": value} for code, value in prefectures.items()],
+    }
+
+
+def _warning(issued: str, area: str, code: int, status: str = "発表") -> dict:
+    return {
+        "reportDatetime": issued,
+        "warning": {
+            "class10Items": [
+                {"areaCode": area, "kinds": [{"code": str(code), "status": status}]}
+            ]
+        },
+    }
+
+
+THRESHOLDS = alerts.Thresholds(
+    national_min="warning",
+    local_min="advisory",
+    local_areas=("13", "14", "12", "11"),
+    quake_national=4.0,
+    quake_local=2.0,
+    min_gap_minutes=10,
+)
+
+
+# ----------------------------------------------------------------- decisions
+def test_quake_fires_on_national_intensity():
+    events = [_quake("2026-12-03T13:01:00+09:00", anm="Kumamoto", mag="4.5",
+                     maxi="4", prefectures={"43": "4"})]
+    found = alerts.decide_quakes(events, THRESHOLDS)
+    assert len(found) == 1
+    assert found[0].kind == "earthquake"
+    assert found[0].event_code == "EQW"
+
+
+def test_quake_fires_on_local_intensity_only():
+    """震度2 in Tokyo is below the national bar but above the local one."""
+    events = [_quake("2026-11-21T19:09:00+09:00", anm="Boso", mag="4.9",
+                     maxi="2", prefectures={"13": "2", "12": "1"})]
+    found = alerts.decide_quakes(events, THRESHOLDS)
+    assert len(found) == 1
+
+
+def test_quake_below_both_thresholds_is_ignored():
+    """震度2 in a prefecture that is *not* watched stays quiet."""
+    events = [_quake("2026-11-21T19:09:00+09:00", anm="Boso", mag="4.9",
+                     maxi="2", prefectures={"43": "2"})]
+    assert alerts.decide_quakes(events, THRESHOLDS) == []
+
+
+def test_quake_duplicates_collapse_to_one_alert():
+    """The list repeats each event per bulletin series.
+
+    The 震度速報 has no epicentre yet and the 震源・震度情報 fills it in, so
+    keying on ``(at, anm)`` leaves both and every quake fires twice.
+    """
+    origin = "2026-12-03T13:01:00+09:00"
+    events = [
+        _quake(origin, anm="", mag="", maxi="4", prefectures={"43": "4"}),
+        _quake(origin, anm="Kumamoto", mag="4.5", maxi="4", prefectures={"43": "4"}),
+    ]
+    found = alerts.decide_quakes(events, THRESHOLDS)
+    assert len(found) == 1
+    # The richer record wins, so the epicentre is not lost.
+    assert found[0].area_ja == "Kumamoto"
+
+
+def test_weather_warning_fires_nationally():
+    records = [_warning("2026-12-18T21:27:00+09:00", "011000", 25)]
+    found = alerts.decide_weather(records, THRESHOLDS)
+    assert len(found) == 1
+    assert found[0].headline == "Storm Warning"
+
+
+def test_weather_advisory_only_fires_for_watched_prefectures():
+    """A fog advisory in Hokkaido is noise; a wind advisory in Chiba is not."""
+    hokkaido = [_warning("2026-12-19T16:05:00+09:00", "011000", 15)]
+    chiba = [_warning("2026-12-19T16:05:00+09:00", "120010", 15)]
+    assert alerts.decide_weather(hokkaido, THRESHOLDS) == []
+    assert len(alerts.decide_weather(chiba, THRESHOLDS)) == 1
+
+
+def test_weather_matches_sub_region_codes():
+    """The archive lists 130010, never 130000.
+
+    Matching the full prefecture code means the watched areas never fire at all.
+    """
+    records = [_warning("2026-12-19T16:19:00+09:00", "140010", 15)]
+    found = alerts.decide_weather(records, THRESHOLDS)
+    assert len(found) == 1
+    assert found[0].area_en == "Kanagawa"
+
+
+def test_weather_cleared_bulletin_is_ignored():
+    records = [_warning("2026-12-19T16:05:00+09:00", "120010", 15, status="解除")]
+    assert alerts.decide_weather(records, THRESHOLDS) == []
+
+
+def test_weather_sub_regions_collapse_to_one_alert():
+    """120010 and 120020 are both Chiba; one bulletin must not fire twice."""
+    records = [
+        _warning("2026-12-19T16:05:00+09:00", "120010", 15),
+        _warning("2026-12-19T16:05:00+09:00", "120020", 15),
+    ]
+    assert len(alerts.decide_weather(records, THRESHOLDS)) == 1
+
+
+# -------------------------------------------------------------------- select
+def _alert(issued_ms: int, headline: str = "Storm Warning") -> alerts.Alert:
+    return alerts.Alert(
+        kind="weather", issued_ms=issued_ms, headline=headline,
+        headline_ja="暴風警報", area_ja="東京都", area_en="Tokyo",
+        detail="", crawl="", event_code="SWW", area_code="130010",
+    )
+
+
+def test_select_drops_stale_bulletins():
+    now = 1_000_000_000_000
+    old = _alert(now - 4 * 60 * 60 * 1000)
+    fresh = _alert(now - 60 * 1000)
+    chosen = alerts.select([old, fresh], now_ms=now, max_age_minutes=180)
+    assert chosen == [fresh]
+
+
+def test_select_enforces_the_cooldown():
+    """A severe night can produce several warnings in sequence."""
+    now = 1_000_000_000_000
+    first = _alert(now - 20 * 60 * 1000, "Storm Warning")
+    second = _alert(now - 15 * 60 * 1000, "Heavy Rain Warning")
+    third = _alert(now - 2 * 60 * 1000, "Flood Warning")
+    chosen = alerts.select(
+        [first, second, third], now_ms=now, min_gap_minutes=10
+    )
+    # first and second are 5 minutes apart, so only one survives; third is far
+    # enough from first to be kept.
+    assert [alert.headline for alert in chosen] == ["Storm Warning", "Flood Warning"]
+
+
+def test_select_skips_already_aired():
+    now = 1_000_000_000_000
+    alert = _alert(now - 60 * 1000)
+    chosen = alerts.select([alert], now_ms=now, already_aired=[alert.key()])
+    assert chosen == []
+
+
+# --------------------------------------------------------------- SAME header
+def test_same_header_is_structurally_valid():
+    alert = _alert(1_766_000_000_000)
+    header = alerts.same_header(alert)
+    assert header.startswith("ZCZC-SWW-047-130010+0030-")
+    assert header.endswith("-KNX/NWS-")
+    # ZCZC + 3 fields + purge + stamp + sender, all dash separated.
+    assert len(header.split("-")) == 7
+
+
+def test_same_baud_is_the_standard():
+    """520.83 baud, mark 4 cycles/bit, space 3 cycles/bit.
+
+    ``5205/6`` is 867.5 baud -- 1.67x too fast -- and sounds "wonky but similar".
+    """
+    assert alerts.SAME_BAUD == pytest.approx(520.8333, abs=1e-3)
+    assert alerts.SAME_MARK / alerts.SAME_BAUD == pytest.approx(4.0, abs=1e-3)
+    assert alerts.SAME_SPACE / alerts.SAME_BAUD == pytest.approx(3.0, abs=1e-3)
+
+
+def test_same_burst_length_matches_the_bit_count():
+    header = alerts.same_header(_alert(1_766_000_000_000))
+    bits = alerts._bits(
+        bytes([alerts.SAME_PREAMBLE] * alerts.SAME_PREAMBLE_LEN) + header.encode()
+    )
+    samples = alerts._afsk(bits)
+    assert len(samples) / alerts.SAMPLE_RATE == pytest.approx(
+        len(bits) / alerts.SAME_BAUD, abs=0.01
+    )
+
+
+# -------------------------------------------------------------------- splice
+def _alerts_config(**overrides):
+    """The real config with alerts enabled, since pydantic models are not dataclasses."""
+    from nostalgia.config import AlertsConfig
+
+    base = load_config(Path(__file__).resolve().parents[1] / "config").alerts
+    return AlertsConfig(**{**base.model_dump(), "enabled": True, **overrides})
+
+
+def _plan(tmp_path: Path, *, start_ms: int, end_ms: int) -> Plan:
+    plan = Plan(day=__import__("datetime").date(2026, 12, 19),
+                channel_name="Adult Swim", channel_number="1",
+                tvg_id="adultswim.1")
+    plan.day_start_ms = start_ms
+    plan.day_end_ms = end_ms
+    plan.items = [
+        PlannedItem(item_id="a", kind="episode", start_ms=start_ms,
+                    end_ms=start_ms + 600_000, asset_key="x", path="a.mp4"),
+        PlannedItem(item_id="b", kind="bump", start_ms=start_ms + 600_000,
+                    end_ms=start_ms + 630_000, asset_key="y", path="b.mp4"),
+    ]
+    return plan
+
+
+def test_splice_inserts_at_a_boundary_and_shifts_the_rest(tmp_path: Path):
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    clip = paths.media("derived", "alerts", "test.mp4")
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    clip.write_bytes(b"not really a video")
+
+    now = int(time.time() * 1000)
+    state = {
+        "aired": [],
+        "pending": [{
+            "key": "k", "headline": "Storm Warning", "area": "Tokyo",
+            "path": str(clip), "start_ms": now + 60_000,
+        }],
+    }
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    plan = _plan(tmp_path, start_ms=now, end_ms=now + 3_600_000)
+    inserted = _splice_alerts(plan, config, paths)
+    assert inserted == 1
+
+    kinds = [item.kind for item in plan.items]
+    assert kinds == ["episode", "alert", "bump"]
+    # No overlap, and the bump moved by exactly the alert's duration.
+    episode, alert, bump = plan.items
+    assert alert.start_ms == episode.end_ms
+    assert bump.start_ms == alert.end_ms
+    assert alert.end_ms - alert.start_ms == config.alerts.duration_seconds * 1000
+
+
+def test_splice_keeps_the_entry_pending_for_the_next_rebuild(tmp_path: Path):
+    """`emit` rebuilds the day from scratch, so clearing the list drops the alert."""
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    clip = paths.media("derived", "alerts", "test.mp4")
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    clip.write_bytes(b"x")
+
+    now = int(time.time() * 1000)
+    state = {"aired": [], "pending": [{
+        "key": "k", "headline": "Storm Warning", "area": "Tokyo",
+        "path": str(clip), "start_ms": now + 60_000,
+    }]}
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    plan = _plan(tmp_path, start_ms=now, end_ms=now + 3_600_000)
+    _splice_alerts(plan, config, paths)
+
+    after = json.loads((paths.data_dir / "alerts.json").read_text(encoding="utf-8"))
+    assert len(after["pending"]) == 1
+
+    # A second rebuild splices it again rather than losing it.
+    again = _plan(tmp_path, start_ms=now, end_ms=now + 3_600_000)
+    assert _splice_alerts(again, config, paths) == 1
+
+
+def test_splice_ignores_a_missing_file(tmp_path: Path):
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    now = int(time.time() * 1000)
+    state = {"aired": [], "pending": [{
+        "key": "k", "headline": "Storm Warning", "area": "Tokyo",
+        "path": str(tmp_path / "gone.mp4"), "start_ms": now + 60_000,
+    }]}
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    plan = _plan(tmp_path, start_ms=now, end_ms=now + 3_600_000)
+    assert _splice_alerts(plan, config, paths) == 0
+    assert [item.kind for item in plan.items] == ["episode", "bump"]
+
+
+def test_splice_puts_the_alert_in_the_guide(tmp_path: Path):
+    """The guide and the screen come from one object, so they cannot disagree.
+
+    An alert that pre-empts a programme is exactly what a viewer looks up, so it
+    has to be in the EPG as well as in the playout.
+    """
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    clip = paths.media("derived", "alerts", "test.mp4")
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    clip.write_bytes(b"x")
+
+    now = int(time.time() * 1000)
+    state = {"aired": [], "pending": [{
+        "key": "k", "headline": "Storm Warning", "area": "Tokyo",
+        "path": str(clip), "start_ms": now + 60_000,
+    }]}
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    plan = _plan(tmp_path, start_ms=now, end_ms=now + 3_600_000)
+    _splice_alerts(plan, config, paths)
+    alert = next(item for item in plan.items if item.kind == "alert")
+    assert alert.guide is True
+
+
+def test_poll_queues_what_it_renders(tmp_path: Path):
+    """`emit` reads `pending`; a poll that only renders is never spliced.
+
+    That failure looks exactly like the feature not working, so it is worth a test.
+    """
+    from nostalgia import cli
+
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    now = int(time.time() * 1000)
+    state = {"aired": [], "pending": []}
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    # A fresh alert, so the age filter keeps it.
+    fresh = alerts.Alert(
+        kind="weather", issued_ms=now - 60_000, headline="Storm Warning",
+        headline_ja="暴風警報", area_ja="東京都", area_en="Tokyo",
+        detail="", crawl="", event_code="SWW", area_code="130010",
+    )
+    original = alerts.poll
+    alerts.poll = lambda thresholds, **kwargs: [fresh]
+    try:
+        args = type("Args", (), {"alerts_command": "poll", "dry_run": False,
+                                 "force": False})()
+        assert cli._cmd_alerts(args, config, paths) == 0
+    finally:
+        alerts.poll = original
+
+    after = json.loads((paths.data_dir / "alerts.json").read_text(encoding="utf-8"))
+    assert len(after["pending"]) == 1
+    assert after["pending"][0]["headline"] == "Storm Warning"
+    assert after["pending"][0]["start_ms"] > 0

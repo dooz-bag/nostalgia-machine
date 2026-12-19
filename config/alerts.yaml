@@ -1,0 +1,54 @@
+# Real emergency alerts, presented as a mid-2000s US EAS.
+#
+# The channel is a nostalgia recreation, but these bulletins are real: they come
+# from the Japan Meteorological Agency's public feeds and are relayed with
+# attribution. Nothing here is invented.
+#
+# Off by default. `nostalgia alerts poll` fetches and decides; `nostalgia alerts
+# test` renders one on demand so the whole path can be checked without waiting
+# for an earthquake.
+alerts:
+  enabled: true
+
+  # Thresholds are split by scope, deliberately. A fog advisory in Hokkaido is
+  # noise; a wind advisory where you live is information.
+  national_min: warning      # 警報 and above, everywhere else
+  local_min: advisory        # 注意報 and above, for the areas below
+  local_areas:               # two-digit JMA prefecture prefixes
+    - "13"                   # Tokyo
+    - "14"                   # Kanagawa
+    - "12"                   # Chiba
+    - "11"                   # Saitama
+
+  # Earthquakes. The national arm catches the ones worth reporting; the local arm
+  # catches the ones you actually felt, which are usually too small to make the
+  # national cut.
+  quake_national: 4.0        # 震度4+ anywhere in Japan
+  quake_local: 2.0           # 震度2+ in a watched prefecture
+
+  # Never air two alerts closer together than this. A severe night can produce
+  # several warnings in sequence; without a gap the channel stutters. Measured
+  # against real history, four alerts once landed in the same hour.
+  min_gap_minutes: 10
+
+  # Ignore bulletins older than this, so a stale one cannot interrupt the channel
+  # hours after the fact.
+  max_age_minutes: 180
+
+  # How long the alert occupies the channel. The full sequence is roughly
+  # 3x header + tone + voice + 3x header + 3x NNNN + tone.
+  duration_seconds: 44
+
+  # How many times the SAME header is sent. Three is the standard: there is no
+  # checksum, so decoders take best-two-of-three per byte.
+  bursts: 3
+  tone_seconds: 8.0
+
+  # Folder of pre-rendered voice clips. Unset means the alert is silent, which is
+  # still a valid alert -- the tone and the card carry it.
+  # voice_dir: "data/alerts/voice"
+
+  # Fonts. Liberation Mono is already in the scheduler image and matches the
+  # classic character-generator look; IPAex Gothic is 3.3 MB and covers Japanese.
+  latin_font: "Liberation Mono"
+  japanese_font: "IPAexGothic"

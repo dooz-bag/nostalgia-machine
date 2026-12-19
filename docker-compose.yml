@@ -57,10 +57,21 @@ services:
           nost_run bumps || true
         fi
         while true; do
+          # Alerts first: the poller decides what is worth airing and renders it,
+          # then emit splices it in. Polling has to be much more frequent than
+          # planning -- a bulletin is only useful for a few minutes -- so the two
+          # run on separate intervals inside this one loop.
+          if [ "$${ALERTS_ENABLED:-false}" = "true" ]; then
+            nost_run alerts poll || echo "alerts poll failed; continuing"
+          fi
           # emit is idempotent, so re-running it is what keeps the horizon
           # rolling without ever restarting the streamer.
           nost_run emit || echo "emit failed; retrying"
-          sleep "$${PLAN_INTERVAL_SECONDS:-21600}"
+          if [ "$${ALERTS_ENABLED:-false}" = "true" ]; then
+            sleep "$${ALERTS_INTERVAL_SECONDS:-120}"
+          else
+            sleep "$${PLAN_INTERVAL_SECONDS:-21600}"
+          fi
         done
     healthcheck:
       test: ["CMD", "python", "-m", "nostalgia.cli", "--root", "/app", "health"]

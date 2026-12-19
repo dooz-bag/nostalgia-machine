@@ -327,6 +327,7 @@ def _category(kind: str) -> str:
         "ad": "Commercial",
         "bump": "Bumper",
         "ident": "Ident",
+        "alert": "News",
     }.get(kind, "Other")
 
 

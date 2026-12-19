@@ -7,10 +7,11 @@ overwrites its own outputs, and nothing deletes media or tags.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from .catalog import Catalog, summarise_by_show
@@ -59,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         "import": _cmd_import,
         "watermark": _cmd_watermark,
         "tag": _cmd_tag,
+        "alerts": _cmd_alerts,
         "serve": _cmd_serve,
     }[args.command]
 
@@ -238,6 +240,42 @@ def _parser() -> argparse.ArgumentParser:
     )
     mark_cmd.add_argument(
         "--only", default=None, help="just this show id"
+    )
+
+    alerts_cmd = sub.add_parser(
+        "alerts", help="real JMA weather and earthquake bulletins, presented as EAS"
+    )
+    alerts_sub = alerts_cmd.add_subparsers(dest="alerts_command")
+
+    poll_cmd = alerts_sub.add_parser(
+        "poll", help="fetch the feeds, decide, and render any alert that clears"
+    )
+    poll_cmd.add_argument(
+        "--dry-run", action="store_true", help="decide and print, render nothing"
+    )
+    poll_cmd.add_argument(
+        "--force", action="store_true", help="ignore the cooldown and the age limit"
+    )
+
+    alerts_sub.add_parser(
+        "list", help="show what the feeds currently say, without rendering"
+    )
+
+    test_cmd = alerts_sub.add_parser(
+        "test", help="render one alert on demand, so the path can be checked"
+    )
+    test_cmd.add_argument(
+        "--kind",
+        default="weather",
+        choices=("weather", "earthquake", "tsunami"),
+        help="which kind of alert to synthesise",
+    )
+    test_cmd.add_argument(
+        "--area", default="13", help="two-digit prefecture prefix (default Tokyo)"
+    )
+
+    alerts_sub.add_parser(
+        "status", help="what has aired recently, and what is pending"
     )
 
     import_cmd = sub.add_parser(
@@ -1209,6 +1247,305 @@ def _cmd_serve(args, config, paths: Paths) -> int:
     app = create_app(paths, config)
     uvicorn.run(app, host=args.host, port=args.port, reload=args.reload)
     return 0
+
+
+def _cmd_alerts(args, config, paths: Paths) -> int:
+    """Real JMA bulletins, presented as EAS."""
+    from . import alerts as eas
+
+    settings = config.alerts
+    thresholds = eas.Thresholds(
+        national_min=settings.national_min,
+        local_min=settings.local_min,
+        local_areas=tuple(settings.local_areas),
+        quake_national=settings.quake_national,
+        quake_local=settings.quake_local,
+        min_gap_minutes=settings.min_gap_minutes,
+    )
+    command = getattr(args, "alerts_command", None) or "list"
+
+    if command == "list":
+        try:
+            found = eas.poll(thresholds)
+        except eas.AlertError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"{len(found)} bulletin(s) clear the thresholds")
+        for alert in found:
+            when = datetime.fromtimestamp(alert.issued_ms / 1000, eas.JST)
+            print(
+                f"  {when:%Y-%m-%d %H:%M}  {alert.kind:10} "
+                f"{alert.headline:22} {alert.area_en}"
+            )
+        if not found:
+            print(
+                "  (nothing active -- that is the normal state; the national feed "
+                "only fires at 警報 and above)"
+            )
+        return 0
+
+    if command == "status":
+        state = _alerts_state(paths)
+        aired = state.get("aired", [])
+        print(f"aired recently: {len(aired)}")
+        for entry in aired[-10:]:
+            print(f"  {entry.get('at', '?')}  {entry.get('headline', '?')}  "
+                  f"{entry.get('area', '?')}")
+        pending = state.get("pending")
+        if pending:
+            print(f"\npending: {pending}")
+        else:
+            print("\nnothing pending")
+        return 0
+
+    if command == "test":
+        alert = _synthetic_alert(args.kind, args.area)
+        if alert is None:
+            print(f"error: unknown area {args.area!r}", file=sys.stderr)
+            return 1
+        try:
+            target = _render_alert(alert, config, paths, settings)
+        except eas.AlertError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        print(f"rendered {target}")
+        print(f"  {alert.headline} / {alert.headline_ja} for {alert.area_en}")
+        return 0
+
+    # poll
+    try:
+        found = eas.poll(thresholds)
+    except eas.AlertError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    now_ms = int(time.time() * 1000)
+    state = _alerts_state(paths)
+    aired = [entry.get("key", "") for entry in state.get("aired", [])]
+    if args.force:
+        chosen = found
+    else:
+        chosen = eas.select(
+            found,
+            now_ms=now_ms,
+            max_age_minutes=settings.max_age_minutes,
+            min_gap_minutes=settings.min_gap_minutes,
+            already_aired=aired,
+        )
+
+    # The cooldown has to hold across polls as well as within one. A first run
+    # sees the whole archive at once, and without this every historical bulletin
+    # would be queued and the channel would stutter for an hour.
+    queued = state.get("pending") or []
+    if queued and not args.force:
+        newest = max(int(entry.get("start_ms", 0)) for entry in queued)
+        gap_ms = settings.min_gap_minutes * 60_000
+        chosen = [alert for alert in chosen if alert.issued_ms - newest >= gap_ms]
+
+    print(f"{len(found)} bulletin(s) clear the thresholds, {len(chosen)} to air")
+    for alert in chosen:
+        when = datetime.fromtimestamp(alert.issued_ms / 1000, eas.JST)
+        print(f"  {when:%Y-%m-%d %H:%M}  {alert.kind:10} {alert.headline} "
+              f"({alert.area_en})")
+    if not chosen:
+        return 0
+    if args.dry_run:
+        print("\n(dry run: nothing rendered)")
+        return 0
+
+    rendered: list[dict] = []
+    for alert in chosen:
+        try:
+            target = _render_alert(alert, config, paths, settings)
+        except eas.AlertError as exc:
+            print(f"  cannot render {alert.headline}: {exc}", file=sys.stderr)
+            continue
+        rendered.append(
+            {
+                "key": alert.key(),
+                "at": datetime.fromtimestamp(alert.issued_ms / 1000, eas.JST).isoformat(),
+                "headline": alert.headline,
+                "area": alert.area_en,
+                "path": str(target),
+                # When the alert may take the channel. `emit` splices it at the
+                # first boundary at or after this, so it is never mid-item.
+                "start_ms": now_ms,
+            }
+        )
+        print(f"  rendered {target.name}")
+
+    if rendered:
+        state.setdefault("aired", []).extend(rendered)
+        # Keep the log short: it only exists to stop a repeat, not as a history.
+        state["aired"] = state["aired"][-200:]
+        # `emit` reads `pending`; without this the alert is rendered and then
+        # never spliced, which looks exactly like the feature not working.
+        state.setdefault("pending", []).extend(rendered)
+        _write_alerts_state(paths, state)
+        print(f"\n{len(rendered)} alert(s) ready. Run 'emit' to splice them in.")
+    return 0
+
+
+def _alerts_state(paths: Paths) -> dict:
+    path = paths.data_dir / "alerts.json"
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _write_alerts_state(paths: Paths, state: dict) -> None:
+    path = paths.data_dir / "alerts.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def _synthetic_alert(kind: str, area: str) -> "object | None":
+    """A representative alert, for checking the render path on demand."""
+    from . import alerts as eas
+
+    prefecture = eas.PREFECTURES.get(area)
+    if prefecture is None:
+        return None
+    area_ja, area_en = prefecture
+    now_ms = int(time.time() * 1000)
+    if kind == "earthquake":
+        return eas.Alert(
+            kind="earthquake",
+            issued_ms=now_ms,
+            headline="Earthquake Report",
+            headline_ja="緊急地震情報",
+            area_ja=area_ja,
+            area_en=area_en,
+            detail="Magnitude 4.5. Maximum intensity 4.",
+            crawl=f"EMERGENCY - {area_en.upper()} - EARTHQUAKE - MAGNITUDE 4.5 - "
+                  f"MAXIMUM INTENSITY 4 - EMERGENCY - {area_en.upper()} - ",
+            event_code="EQW",
+            area_code=f"{area}0000",
+            source="test",
+        )
+    if kind == "tsunami":
+        return eas.Alert(
+            kind="tsunami",
+            issued_ms=now_ms,
+            headline="Tsunami Forecast",
+            headline_ja="津波予報",
+            area_ja=area_ja,
+            area_en=area_en,
+            detail="Magnitude 7.5. Slight sea level change.",
+            crawl=f"EMERGENCY - TSUNAMI - {area_en.upper()} - STAY CLEAR OF THE COAST - "
+                  f"EMERGENCY - TSUNAMI - ",
+            event_code="TSW",
+            area_code="000000",
+            source="test",
+        )
+    return eas.Alert(
+        kind="weather",
+        issued_ms=now_ms,
+        headline="Storm Warning",
+        headline_ja="暴風警報",
+        area_ja=area_ja,
+        area_en=area_en,
+        detail="Issued by the Japan Meteorological Agency.",
+        crawl=f"EMERGENCY - {area_en.upper()} - STORM WARNING IN EFFECT - "
+              f"TAKE PRECAUTIONS - EMERGENCY - {area_en.upper()} - ",
+        event_code="SWW",
+        area_code=f"{area}0000",
+        source="test",
+    )
+
+
+def _resolve_alert_font(family: str, fallbacks: Sequence[str]) -> Path | None:
+    """Resolve *family*, then each fallback in turn.
+
+    The configured face is the one the scheduler image ships; the fallbacks are
+    what the same shape is called on Windows, so a card can be rendered on the
+    host without installing anything.
+    """
+    from .bumpgen import resolve_font
+
+    for name in (family, *fallbacks):
+        found = resolve_font(name)
+        if found is not None:
+            return found
+    return None
+
+
+def _render_alert(alert, config, paths: Paths, settings) -> Path:
+    """Render the card, the audio and the muxed video for one alert."""
+    from . import alerts as eas
+
+    latin = _resolve_alert_font(
+        settings.latin_font, ("Consolas", "Courier New", "DejaVu Sans Mono")
+    )
+    japanese = _resolve_alert_font(
+        settings.japanese_font, ("Yu Gothic", "MS Gothic", "Noto Sans CJK JP")
+    )
+    if latin is None or japanese is None:
+        raise eas.AlertError(
+            f"cannot find fonts ({settings.latin_font!r}, {settings.japanese_font!r}); "
+            "the scheduler image ships Liberation Mono, and IPAex Gothic is 3.3 MB"
+        )
+
+    # Under media/, because the streamer only mounts that tree. A card in data/
+    # is written by the scheduler and then invisible to the process that plays it.
+    folder = paths.media("derived", "alerts")
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = f"{alert.kind}-{alert.issued_ms}"
+    card = eas.render_card(
+        alert,
+        target=folder / f"{stamp}.png",
+        width=config.encoding.width,
+        height=config.encoding.height,
+        latin_font=latin,
+        japanese_font=japanese,
+        crawl_stop_seconds=settings.duration_seconds - 18.0,
+    )
+
+    clips: list[Path] = []
+    if settings.voice_dir:
+        voice = Path(settings.voice_dir)
+        if not voice.is_absolute():
+            voice = paths.root / voice
+        clips = _voice_clips(alert, voice)
+
+    audio = eas.build_audio(
+        alert,
+        voice_clips=clips,
+        target=folder / f"{stamp}.wav",
+        bursts=settings.bursts,
+        tone_seconds=settings.tone_seconds,
+    )
+    return eas.render_video(
+        card=card,
+        audio=audio,
+        target=folder / f"{stamp}.mp4",
+        width=config.encoding.width,
+        height=config.encoding.height,
+    )
+
+
+def _voice_clips(alert, voice_dir: Path) -> list[Path]:
+    """The pre-rendered clips for *alert*, in order.
+
+    The voice library is a set of fixed phrases assembled by concatenation, so
+    there is no TTS call at runtime and nothing to fail at 3 a.m. Missing clips
+    are skipped rather than fatal: a silent alert is still an alert.
+    """
+    if not voice_dir.is_dir():
+        return []
+    wanted: list[str] = []
+    if alert.kind == "weather":
+        slug = alert.headline.lower().replace(" ", "_")
+        wanted = ["tmpl_weather_warning", f"event_{slug}"]
+    elif alert.kind == "earthquake":
+        wanted = ["tmpl_quake_report"]
+    elif alert.kind == "tsunami":
+        wanted = ["tmpl_tsunami_forecast"]
+    clips = [voice_dir / f"{name}.wav" for name in wanted]
+    return [clip for clip in clips if clip.is_file()]
 
 
 if __name__ == "__main__":  # pragma: no cover

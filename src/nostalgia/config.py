@@ -597,6 +597,71 @@ class DayConfig(_Model):
         return normalised
 
 
+class AlertsConfig(_Model):
+    """Real emergency alerts, presented as EAS.
+
+    Off by default. The poller is a separate command, so nothing here runs unless
+    it is asked for -- emitting a day must stay deterministic and offline.
+    """
+
+    enabled: bool = False
+
+    national_min: Literal["warning", "advisory"] = "warning"
+    """Threshold for the national feed. ``warning`` is 警報 and above."""
+
+    local_min: Literal["warning", "advisory"] = "advisory"
+    """Threshold for the watched prefectures. ``advisory`` is 注意報 and above.
+
+    Deliberately looser than the national feed: a fog advisory in Hokkaido is
+    noise, a wind advisory where you live is information.
+    """
+
+    local_areas: tuple[str, ...] = ("13", "14", "12", "11")
+    """Two-digit JMA prefecture prefixes: Tokyo, Kanagawa, Chiba, Saitama."""
+
+    quake_national: float = Field(default=4.0, ge=1, le=7)
+    """Fire when the national maximum intensity reaches this."""
+
+    quake_local: float = Field(default=2.0, ge=1, le=7)
+    """Fire when a watched prefecture reaches this."""
+
+    min_gap_minutes: int = Field(default=10, ge=0, le=180)
+    """Never air two alerts closer together than this.
+
+    A severe night can produce several warnings in sequence; without a gap the
+    channel stutters. Measured against real history, four alerts once landed in
+    the same hour.
+    """
+
+    max_age_minutes: int = Field(default=180, ge=5, le=1440)
+    """Ignore bulletins older than this, so a stale one cannot interrupt."""
+
+    duration_seconds: int = Field(default=44, ge=10, le=180)
+    """How long the alert occupies the channel."""
+
+    bursts: int = Field(default=3, ge=1, le=3)
+    """How many times the SAME header is sent. Three is the standard."""
+
+    tone_seconds: float = Field(default=8.0, ge=2, le=25)
+
+    voice_dir: str | None = None
+    """Folder of pre-rendered voice clips. Unset means silent alerts."""
+
+    latin_font: str = "Liberation Mono"
+    """Monospace face for the card. The classic EAS look is a character generator.
+
+    ``Liberation Mono`` ships in the scheduler image; on Windows the resolver
+    falls back through Consolas and Courier New, which are the same shape.
+    """
+
+    japanese_font: str = "IPAexGothic"
+    """Japanese face. ``IPAexGothic`` is 3.3 MB and is what the image installs.
+
+    On Windows the resolver falls back through Yu Gothic and MS Gothic, so a card
+    can be rendered on the host without installing anything.
+    """
+
+
 class ChannelConfig(_Model):
     name: str = "Adult Swim"
     number: str = "1"
@@ -651,6 +716,7 @@ class RootConfig(_Model):
     bumps: BumpConfig = Field(default_factory=BumpConfig)
     watermark: WatermarkConfig = Field(default_factory=WatermarkConfig)
     programming: ProgrammingConfig = Field(default_factory=ProgrammingConfig)
+    alerts: AlertsConfig = Field(default_factory=AlertsConfig)
     encoding: Resolution = Field(default_factory=Resolution)
     media_root: str = "media"
 
@@ -786,6 +852,9 @@ def load_config(config_dir: Path) -> RootConfig:
     raw_programming = load("programming.yaml", required=False)
     if raw_programming:
         payload["programming"] = raw_programming.get("programming", raw_programming)
+    raw_alerts = load("alerts.yaml", required=False)
+    if raw_alerts:
+        payload["alerts"] = raw_alerts.get("alerts", raw_alerts)
     # `encoding` lives in channel.yaml beside `channel`, but it is a top-level
     # field on RootConfig. Without this it silently fell back to the defaults, so
     # every setting under `encoding:` was ignored -- including `accel`, which is
