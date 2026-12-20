@@ -22,6 +22,6 @@ ads:
   dip_ms: 100
   merge_max_minutes: 8
 
-  extras_enabled: false
+  extras_enabled: true
   extras_chance: 0.15
   extras_cooldown_hours: 24
