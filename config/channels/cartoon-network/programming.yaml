@@ -26,6 +26,8 @@ programming:
     order: random
   - show_id: doug
     order: random
+  - show_id: jimmy-neutron
+    order: random
   shuffle_shows:
   - ed-edd-n-eddy
   - the-powerpuff-girls
@@ -39,4 +41,5 @@ programming:
   - catdog
   - cow-and-chicken
   - doug
+  - jimmy-neutron
   shuffle_order: by_season
