@@ -230,3 +230,28 @@ def test_generated_registration_removes_stale_cards(config, paths) -> None:
         assert catalog.connect().execute(
             "SELECT 1 FROM media WHERE key='bump:generated-card.mp4'"
         ).fetchone() is None
+
+
+def test_a_generated_card_is_catalogued_once(config, paths) -> None:
+    """A full scan must leave the generated folder to register_generated.
+
+    Regression: the bump walk descended into ``bumps/generated`` as well, so
+    every card was catalogued twice -- once as ``bump:generated/<name>`` by the
+    scan and once as ``bump:<name>`` by register_generated. The planner then saw
+    each card as two separate assets, which let the same card air twice in one
+    break and inflated the generated pool.
+    """
+    folder = paths.media_root / "bumps" / "generated"
+    card = folder / "generated-card.mp4"
+    card.parent.mkdir(parents=True)
+    card.write_bytes(b"")
+    card.with_suffix(".mp4.json").write_text('{"duration_ms": 10000}', encoding="utf-8")
+
+    with Catalog(paths.catalog) as catalog:
+        scan(config, catalog, paths)
+        catalog.register_generated(folder)
+        rows = catalog.connect().execute(
+            "SELECT key FROM media WHERE path LIKE ?", (f"{folder}%",)
+        ).fetchall()
+
+    assert [row["key"] for row in rows] == ["bump:generated-card.mp4"]

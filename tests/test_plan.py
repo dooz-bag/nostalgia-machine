@@ -702,3 +702,35 @@ def test_writing_the_guide_twice_replaces_it_rather_than_growing(
     write_guide([plan], emit_paths)
     assert first.stat().st_size == size_once
     assert first.read_text(encoding="utf-8").count("<programme ") == len(_guide_programmes(plan))
+
+def test_the_generated_budget_counts_the_bumps_the_templates_ask_for(
+    config, context
+) -> None:
+    """``max_share`` is a share of *bump slots*, not of slots times three.
+
+    Regression: the allowance assumed three bump positions per slot. A template
+    with a mid-break asks for five, so the same share quietly meant a fraction of
+    what it said and the budget ran out long before the share did.
+    """
+    from nostalgia.plan import _bump_slots_for_day, _generated_allowance
+    from nostalgia.pipeline import day_config_for
+    from nostalgia.schedule import assign_day
+    from nostalgia.grid import build_day
+    from nostalgia.plan import _assignments_from_programming
+
+    day_config = day_config_for(config, DAY)
+    slots = build_day(DAY, day_config, config.channel.grid)
+    schedule = assign_day(slots, day_config, config, DAY)
+    assignments = {str(a.slot.start_ms): a for a in schedule.slots}
+
+    bump_slots = _bump_slots_for_day(assignments, context)
+    expected = 0
+    for assigned in assignments.values():
+        template = context.root.continuity[f"default-{assigned.slot.family}"]
+        expected += sum(1 for s in template.segments if s.kind == "bump")
+        for mid in template.mid:
+            expected += sum(1 for s in mid.segments if s.kind == "bump")
+
+    assert bump_slots == expected
+    assert bump_slots != len(assignments) * 3, "the fixture must exercise a mid-break"
+    assert _generated_allowance(bump_slots, 0.5) == int(bump_slots * 0.5)

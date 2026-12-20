@@ -488,6 +488,11 @@ class Catalog:
                         self._scan_flat(
                             Path(root), kind, ffprobe, report, write_sidecars, pool,
                             existing=existing, force=force,
+                            # `generated` is owned by register_generated, which keys
+                            # cards relative to that folder. Walking it here too
+                            # catalogued every card twice under two different keys,
+                            # so the planner saw each one as two separate assets.
+                            skip_dirs=frozenset({"generated"}) if kind == "bump" else frozenset(),
                         )
                     )
 
@@ -754,12 +759,13 @@ class Catalog:
         *,
         existing: dict | None = None,
         force: bool = False,
+        skip_dirs: frozenset[str] = frozenset(),
     ) -> list[tuple]:
         rows: list[tuple] = []
         # Submit every probe first, then collect. Calling .result() straight after
         # .submit() would serialise the pool back to one-at-a-time, which is the
         # mistake that made the first attempt at this change pointless.
-        paths = list(_walk_media(root))
+        paths = list(_walk_media(root, skip_dirs=skip_dirs))
         stats = {path: path.stat() for path in paths}
         futures = {}
         if pool is not None and ffprobe:
@@ -1685,8 +1691,10 @@ def _derived_for(root: Path | None, asset_key: str) -> Path | None:
     return None
 
 
-def _walk_media(root: Path) -> Iterator[Path]:
+def _walk_media(root: Path, *, skip_dirs: frozenset[str] = frozenset()) -> Iterator[Path]:
     for path in sorted(root.rglob("*")):
+        if skip_dirs and any(part in skip_dirs for part in path.relative_to(root).parts[:-1]):
+            continue
         if is_media_name(path.name):
             yield path
 

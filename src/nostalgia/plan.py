@@ -341,7 +341,10 @@ def build_plan(
         [asset for asset in context.bumps if asset.is_generated] if generated_enabled else []
     )
     budget = GeneratedBudget(
-        max_slots=_generated_allowance(len(slots), root.bumps.generated.max_share)
+        max_slots=_generated_allowance(
+            _bump_slots_for_day(assignments, context),
+            root.bumps.generated.max_share,
+        )
         if generated_pool
         else 0
     )
@@ -624,12 +627,35 @@ class GeneratedBudget:
         self.used += 1
 
 
-def _generated_allowance(slot_count: int, max_share: float) -> int:
-    if max_share <= 0 or slot_count <= 0:
+def _generated_allowance(bump_slots: int, max_share: float) -> int:
+    if max_share <= 0 or bump_slots <= 0:
         return 0
-    # Each slot has several bump positions; the share is of *bump slots*.
-    bump_slots = slot_count * 3
     return int(bump_slots * max_share)
+
+
+def _bump_slots_for_day(
+    assignments: Mapping[str, AssignedSlot], context: PlanContext
+) -> int:
+    """How many bump positions the day's templates actually ask for.
+
+    ``max_share`` is documented as a share of *bump slots*, but the allowance
+    used to assume three per slot. A template with a mid-break asks for seven,
+    so the same share quietly meant a quarter of what it said and the budget ran
+    out long before the share did.
+    """
+    total = 0
+    for assigned in assignments.values():
+        try:
+            template = _template_for(assigned, context)
+        except KeyError:
+            # A slot with no template at all is a config error the slot loop
+            # reports properly; do not turn it into a crash here.
+            total += 3
+            continue
+        total += sum(1 for segment in template.segments if segment.kind == "bump")
+        for slot in template.mid:
+            total += sum(1 for segment in slot.segments if segment.kind == "bump")
+    return total
 
 
 #: Below this many era-appropriate spots, a strict filter would repeat so heavily
