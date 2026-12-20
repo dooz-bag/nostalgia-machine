@@ -445,6 +445,33 @@ SAME_PREAMBLE_LEN = 16
 SAMPLE_RATE = 22050
 
 
+def prune_pending(state: dict, now_ms: int, duration_seconds: int) -> bool:
+    """Drop pending alerts whose airing window has closed.
+
+    A pending entry is live until ``start_ms + duration``; after that ``emit``
+    can never splice it, so it is only left in the list by accident. It has to
+    go: the scheduler loop emits every poll while ``pending`` is non-empty, and
+    an entry stuck there forever means the whole horizon is rebuilt every two
+    minutes. A mid-show rebuild also moves the rest of the day onto different
+    episodes, which is exactly the "the channel jumped" report.
+
+    Mutates *state* in place and returns True when the list changed, so callers
+    can decide whether the state file needs writing.
+    """
+    pending = state.get("pending") or []
+    if not pending:
+        return False
+    live = [
+        entry
+        for entry in pending
+        if int(entry.get("start_ms", 0)) + duration_seconds * 1000 >= now_ms
+    ]
+    if len(live) == len(pending):
+        return False
+    state["pending"] = live
+    return True
+
+
 def same_header(alert: Alert, *, purge_minutes: int = 30) -> str:
     """The ``ZCZC`` header for *alert*.
 
@@ -713,6 +740,7 @@ __all__ = [
     "decide_tsunami",
     "decide_weather",
     "poll",
+    "prune_pending",
     "render_card",
     "render_video",
     "same_header",

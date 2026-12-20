@@ -525,7 +525,7 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
     an ordinary item rather than a graphics layer: the streamer only mounts the
     media tree, and a lavfi item cannot carry a per-item overlay.
     """
-    from .alerts import AlertError, select
+    from .alerts import prune_pending
 
     state_path = paths.alerts_state
     if not state_path.is_file():
@@ -535,12 +535,20 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
     except (OSError, json.JSONDecodeError):
         return 0
 
-    pending = state.get("pending") or []
-    if not pending:
+    if not (state.get("pending") or []):
         return 0
 
     now_ms = _now_ms()
     horizon_ms = now_ms + config.alerts.max_age_minutes * 60_000
+    # Entries whose window has closed can never be spliced again; drop them even
+    # when nothing is inserted this pass, or they keep the scheduler loop emitting
+    # forever (and every emit re-plans the rest of today).
+    pruned = prune_pending(state, now_ms, config.alerts.duration_seconds)
+    pending = state.get("pending") or []
+    if not pending:
+        state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        return 0
+
     inserted = 0
     live: list[dict] = []
     for entry in pending:
@@ -549,8 +557,6 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
         # Keep the entry until its moment has passed. `emit` rebuilds the whole day
         # from scratch, so clearing the list here would drop the alert on the next
         # rebuild -- it has to stay pending and be re-spliced every time.
-        if start_ms + config.alerts.duration_seconds * 1000 < now_ms:
-            continue
         live.append(entry)
         if not path.is_file():
             continue
@@ -600,7 +606,7 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
         plan.items = shifted
         inserted += 1
 
-    if inserted:
+    if inserted or pruned:
         # Only drop entries whose moment has passed; the rest stay pending so the
         # next rebuild splices them again.
         state["pending"] = live
@@ -773,14 +779,16 @@ def build(
         result.fallback_reasons.extend(plan.bump_fallback_reasons)
 
         # Record what has actually aired, which is what the commercials page reads
-        # and what seeds tomorrow's cooldowns. Only items at or before "now" go in:
-        # a spot scheduled for 41:00 is tomorrow afternoon, not something that has
-        # run. The cutoff also tells the function which rows are history, so a
-        # rebuild replaces the rest of the day without rewriting what has played.
+        # and what seeds tomorrow's cooldowns. Only items that have *finished* by
+        # "now" go in: a spot scheduled for 41:00 is tomorrow afternoon, and the
+        # episode on screen is not history until its end time passes. The cutoff
+        # also tells the function which rows are history, so a rebuild replaces
+        # the rest of the day (and the item in progress) without rewriting what
+        # has played.
         cutoff = _now_ms()
         catalog.record_day_airings(
             day,
-            [item for item in plan.items if item.start_ms <= cutoff],
+            [item for item in plan.items if item.end_ms <= cutoff],
             elapsed_before_ms=cutoff,
         )
 

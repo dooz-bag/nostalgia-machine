@@ -309,3 +309,65 @@ def test_record_day_airings_drops_slots_the_new_plan_no_longer_has(
         (day.isoformat(),),
     ).fetchall()
     assert [row["asset_key"] for row in rows] == ["show:s01e001", "show:s01e002"]
+
+
+def test_record_day_airings_keeps_the_item_on_air_out_of_history(
+    catalog: Catalog,
+) -> None:
+    """A programme that has started but not finished has not aired yet.
+
+    Splitting the day on ``start_ms`` marked the item on screen as history. The
+    next rebuild then excluded the episode being watched, filled its slot with
+    the show's following episode, and the streamer -- which re-reads the playout
+    at the next item boundary -- jumped to it mid-show.
+    """
+    day = date(2004, 6, 1)
+
+    def item(slot: int, start_ms: int, end_ms: int, episode: int) -> SimpleNamespace:
+        return SimpleNamespace(
+            item_id=f"2004-06-01-ep{slot}",
+            asset_key=f"show:s01e{episode:03d}",
+            kind="episode",
+            start_ms=start_ms,
+            end_ms=end_ms,
+            slot_index=slot,
+        )
+
+    catalog.record_day_airings(day, [item(0, 0, 1_000, 1), item(1, 1_000, 3_000, 2)])
+    # Cutoff falls in the middle of slot 1: its show has started, not finished.
+    assert catalog.episodes_aired_between(0, 1_500) == {"show:s01e001"}
+
+    # A rebuild that puts another episode in that slot must be allowed to
+    # replace the row: the in-progress item is not history.
+    catalog.record_day_airings(
+        day,
+        [item(0, 0, 1_000, 1), item(1, 1_000, 3_000, 9)],
+        elapsed_before_ms=1_500,
+    )
+    rows = catalog.connect().execute(
+        "SELECT asset_key FROM airings WHERE day = ? ORDER BY start_ms",
+        (day.isoformat(),),
+    ).fetchall()
+    assert [row["asset_key"] for row in rows] == ["show:s01e001"]
+
+
+def test_episodes_aired_between_ignores_a_half_aired_split_episode(
+    catalog: Catalog,
+) -> None:
+    """An episode split around a break is aired only when every half is done."""
+    day = date(2004, 6, 1).isoformat()
+    catalog.record_airing(
+        item_id="2004-06-01-ep0", asset_key="show:s01e001", kind="episode",
+        start_ms=0, end_ms=900, day=day, slot_index=0,
+    )
+    # Same episode in two halves; the second is still on screen at the cutoff.
+    catalog.record_airing(
+        item_id="2004-06-01-ep1a", asset_key="show:s01e002", kind="episode",
+        start_ms=1_000, end_ms=2_000, day=day, slot_index=1,
+    )
+    catalog.record_airing(
+        item_id="2004-06-01-ep1b", asset_key="show:s01e002", kind="episode",
+        start_ms=3_000, end_ms=4_000, day=day, slot_index=1,
+    )
+
+    assert catalog.episodes_aired_between(0, 2_500) == {"show:s01e001"}

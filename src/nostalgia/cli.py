@@ -1389,13 +1389,19 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
 
     if command == "pending-count":
         # Machine-readable, for the scheduler loop: it decides whether to emit
-        # immediately or wait for the next plan tick.
+        # immediately or wait for the next plan tick. Expired entries do not
+        # count: left in the list they made the loop emit every two minutes for
+        # the rest of the day.
         state = _alerts_state(paths)
+        if eas.prune_pending(state, int(time.time() * 1000), settings.duration_seconds):
+            _write_alerts_state(paths, state)
         print(len(state.get("pending") or []))
         return 0
 
     if command == "status":
         state = _alerts_state(paths)
+        if eas.prune_pending(state, int(time.time() * 1000), settings.duration_seconds):
+            _write_alerts_state(paths, state)
         aired = state.get("aired", [])
         print(f"aired recently: {len(aired)}")
         for entry in aired[-10:]:
@@ -1431,6 +1437,8 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
 
     now_ms = int(time.time() * 1000)
     state = _alerts_state(paths)
+    if eas.prune_pending(state, now_ms, settings.duration_seconds):
+        _write_alerts_state(paths, state)
     aired = [entry.get("key", "") for entry in state.get("aired", [])]
     if args.force:
         chosen = found

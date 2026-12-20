@@ -425,6 +425,68 @@ def test_poll_queues_what_it_renders(tmp_path: Path):
     assert after["pending"][0]["start_ms"] > 0
 
 
+def test_splice_drops_an_expired_entry_even_when_nothing_is_inserted(tmp_path: Path):
+    """A stale pending entry must go, or the scheduler loop emits forever.
+
+    The loop emits every poll while `pending` is non-empty. An entry whose
+    airing window has closed can never be spliced again, so leaving it in the
+    list rebuilt the whole horizon every two minutes -- and a rebuild mid-show
+    re-planned the rest of the day onto different episodes.
+    """
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    now = int(time.time() * 1000)
+    stale = {
+        "key": "k", "headline": "High Wave Advisory", "area": "Tokyo",
+        "path": str(tmp_path / "gone.mp4"),
+        # Long past, so it can never be spliced again.
+        "start_ms": now - 3_600_000,
+    }
+    state = {"aired": [stale], "pending": [stale]}
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    plan = _plan(tmp_path, start_ms=now, end_ms=now + 3_600_000)
+    assert _splice_alerts(plan, config, paths) == 0
+
+    after = json.loads((paths.data_dir / "alerts.json").read_text(encoding="utf-8"))
+    assert after["pending"] == []
+    # The aired log is not touched -- only the queue is pruned.
+    assert len(after["aired"]) == 1
+
+
+def test_pending_count_ignores_expired_entries(tmp_path: Path, capsys):
+    """The loop's guard has to agree with the splice, or it keeps spinning."""
+    from nostalgia import cli
+
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    now = int(time.time() * 1000)
+    state = {
+        "aired": [],
+        "pending": [{
+            "key": "k", "headline": "High Wave Advisory", "area": "Tokyo",
+            "path": "x.mp4", "start_ms": now - 3_600_000,
+        }],
+    }
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    args = type("Args", (), {"alerts_command": "pending-count"})()
+    assert cli._cmd_alerts(args, config, paths) == 0
+    assert capsys.readouterr().out.strip() == "0"
+    after = json.loads((paths.data_dir / "alerts.json").read_text(encoding="utf-8"))
+    assert after["pending"] == []
+
+
 # --------------------------------------------------------------------- voice
 def _voice_dir(tmp_path: Path, *names: str) -> Path:
     """A voice library holding exactly *names*, each a valid tiny wav."""

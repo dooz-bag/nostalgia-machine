@@ -1316,10 +1316,17 @@ class Catalog:
         So this is deliberately *not* "insert everything the plan contains". The
         caller decides which items are behind the plan's own start line.
 
-        ``elapsed_before_ms`` splits the day at "now". Items before it have
-        played: they are inserted if the table has never seen them, but an item
-        already recorded is left exactly as it is. Items after it are the future
-        and are replaced wholesale, which is what makes "rebuild" mean rebuilt.
+        ``elapsed_before_ms`` splits the day at "now". Items that have finished by
+        it have played: they are inserted if the table has never seen them, but an
+        item already recorded is left exactly as it is. Items still on screen and
+        items after it are not history yet and are replaced wholesale, which is
+        what makes "rebuild" mean rebuilt.
+
+        "Finished" is measured on ``end_ms``, not ``start_ms``. The item on air
+        has started but has not finished: treating it as history made the next
+        rebuild exclude the episode being watched, put the show's next episode in
+        its slot, and the streamer -- which re-reads the playout at the next item
+        boundary -- jumped to it mid-show.
 
         Without that split a rebuild could rewrite what had already aired, and it
         did: deleting the whole day and re-inserting the fresh plan let a mid-day
@@ -1342,21 +1349,23 @@ class Catalog:
             for item in items
         ]
         # Without a cutoff the caller is recording a day that has not started, so
-        # every row is new. With one, only rows at or before it have played.
+        # every row is new. With one, only rows that have *finished* by it have
+        # played; the item on air is not history until its end time passes.
         elapsed = (
             rows
             if elapsed_before_ms is None
-            else [row for row in rows if row[3] <= elapsed_before_ms]
+            else [row for row in rows if row[4] <= elapsed_before_ms]
         )
         with self.transaction() as connection:
             if elapsed_before_ms is None:
                 connection.execute("DELETE FROM airings WHERE day = ?", (day_text,))
             else:
-                # Drop the part of the day that has not aired: a previous plan may
-                # have put something there that this one no longer schedules. The
-                # part that has aired is history and is not touched.
+                # Drop the part of the day that has not finished: a previous plan
+                # may have put something there that this one no longer schedules,
+                # and the item currently on air is re-derived from the new plan.
+                # The part that has finished is history and is not touched.
                 connection.execute(
-                    "DELETE FROM airings WHERE day = ? AND start_ms > ?",
+                    "DELETE FROM airings WHERE day = ? AND end_ms > ?",
                     (day_text, elapsed_before_ms),
                 )
             if elapsed:
@@ -1552,7 +1561,7 @@ class Catalog:
         return latest
 
     def episodes_aired_between(self, start_ms: int, end_ms: int) -> set[str]:
-        """Episode keys recorded as airing in ``[start_ms, end_ms)``.
+        """Episode keys whose airing had finished by ``end_ms``.
 
         Used to stop a rebuilt plan replaying an episode the channel already ran
         earlier the same broadcast day. The planner resumes each show's walk from
@@ -1560,11 +1569,23 @@ class Catalog:
         when the order changes -- `sequential` to `by_season` is the usual case --
         that recorded episode maps to a different index, so the walk restarts from
         a spot the day has already covered and airs those episodes again.
+
+        Only a programme with no airing still running counts. Counting one from
+        its start time marked the episode being watched as history, so the rebuild
+        handed the remainder of its slot to the next episode and the streamer --
+        which re-reads the playout at the next item boundary -- jumped to it
+        mid-show. An episode split around a commercial break has several rows, and
+        its first half finishing does not make the episode aired, so a key with
+        any unfinished row is left out.
         """
         rows = self.connect().execute(
             "SELECT DISTINCT asset_key FROM airings "
-            "WHERE kind = 'episode' AND start_ms >= ? AND start_ms < ?",
-            (start_ms, end_ms),
+            "WHERE kind = 'episode' AND start_ms >= ? AND end_ms <= ? "
+            "AND asset_key NOT IN ("
+            "  SELECT asset_key FROM airings "
+            "  WHERE kind = 'episode' AND end_ms > ?"
+            ")",
+            (start_ms, end_ms, end_ms),
         )
         return {row["asset_key"] for row in rows}
 
