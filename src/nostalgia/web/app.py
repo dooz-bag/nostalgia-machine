@@ -1085,12 +1085,6 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             return ""
         return f"&channel={quote_plus(channel_id)}"
 
-    def _channel_query(channel_id: str) -> str:
-        """``?channel=<id>`` for a redirect, or "" when there is only one channel."""
-        if len(_channels()) <= 1:
-            return ""
-        return f"?channel={quote_plus(channel_id)}"
-
     @app.middleware("http")
     async def track_progress(request: Request, call_next: Callable) -> Any:
         raw_task_id = request.headers.get("x-progress-id")
