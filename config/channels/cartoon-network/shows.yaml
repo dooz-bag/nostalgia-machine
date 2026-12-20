@@ -124,3 +124,13 @@ shows:
     order: episode
     weight: 1.0
 
+  jimmy-neutron:
+    title: "The Adventures of Jimmy Neutron, Boy Genius"
+    folder: shows/jimmy-neutron
+    family: cartoon
+    slot: half
+    eligibility: always
+    aliases: ["Jimmy Neutron", "The Adventures of Jimmy Neutron", "Jimmy Neutron Boy Genius"]
+    order: episode
+    weight: 1.0
+
