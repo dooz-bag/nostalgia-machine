@@ -602,6 +602,10 @@ def _crawl(text: str, *, font: Path, size: int, colour: str, y: int, speed: int 
 
     That clipping is what makes it read as a real broadcast rather than a static
     graphic, so the text is positioned by time rather than centred.
+
+    The caller must render this over time. A single frame at ``t=0`` puts the
+    text at ``x=w``, which is entirely off the right edge -- the crawl is then
+    invisible, which is exactly what a still-image card does.
     """
     escaped = str(font).replace("\\", "/").replace(":", "\\:")
     return (
@@ -621,10 +625,14 @@ def render_card(
     japanese_font: Path,
     crawl_stop_seconds: float,
 ) -> Path:
-    """Render the classic 2006-2010 EAS card.
+    """Render the static part of the classic 2006-2010 EAS card.
 
     Black background, white monospace, centred, all-caps header. No colour, no
     boxes, no rules -- the reference is a character generator, not a graphic.
+
+    The crawl is *not* here: it moves, so it is drawn by :func:`render_video`
+    over the whole duration. Baking it into this still would freeze it at
+    ``t=0``, where it sits off-screen.
     """
     filters = [
         _drawtext("EMERGENCY ALERT SYSTEM", font=latin_font, size=54, colour="white", y=56),
@@ -634,13 +642,6 @@ def render_card(
         _drawtext(alert.headline, font=latin_font, size=44, colour="white", y=380),
         _drawtext(alert.headline_ja, font=japanese_font, size=34, colour="0xc8c8c8", y=440),
         _drawtext(alert.area_ja, font=japanese_font, size=36, colour="white", y=520),
-        _crawl(
-            alert.crawl,
-            font=latin_font,
-            size=30,
-            colour="white",
-            y=640,
-        ).replace(":x=", f":enable='lt(t,{crawl_stop_seconds})':x=", 1),
     ]
     target.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
@@ -660,21 +661,44 @@ def render_card(
 
 
 def render_video(
-    *, card: Path, audio: Path, target: Path, width: int, height: int, fps: int = 30
+    *,
+    card: Path,
+    audio: Path,
+    target: Path,
+    width: int,
+    height: int,
+    crawl: str = "",
+    crawl_font: Path | None = None,
+    crawl_stop_seconds: float = 0.0,
+    fps: int = 30,
 ) -> Path:
-    """Mux the card and the audio into a playable file."""
+    """Mux the card and the audio into a playable file, animating the crawl.
+
+    The crawl is drawn here rather than on the card because it has to move: the
+    card is one still frame, so anything time-dependent baked into it is frozen
+    at ``t=0``.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(
-        [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-loop", "1", "-i", str(card), "-i", str(audio),
-            "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
-            "-r", str(fps), "-c:a", "aac", "-b:a", "128k", "-shortest", str(target),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
+    filters = []
+    if crawl and crawl_font is not None:
+        filters.append(
+            _crawl(crawl, font=crawl_font, size=30, colour="white", y=640).replace(
+                ":x=", f":enable='lt(t,{crawl_stop_seconds})':x=", 1
+            )
+        )
+
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-loop", "1", "-i", str(card), "-i", str(audio),
+    ]
+    if filters:
+        command += ["-vf", ",".join(filters)]
+    command += [
+        "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+        "-r", str(fps), "-c:a", "aac", "-b:a", "128k", "-shortest", str(target),
+    ]
+
+    result = subprocess.run(command, capture_output=True, text=True, timeout=600)
     if result.returncode != 0 or not target.is_file():
         raise AlertError(f"cannot render the alert video: {result.stderr.strip()[:300]}")
     return target

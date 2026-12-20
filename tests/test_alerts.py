@@ -443,18 +443,19 @@ def _weather_alert(area_en: str = "Tokyo") -> alerts.Alert:
     )
 
 
-def test_voice_plays_the_place_after_the_template(tmp_path: Path):
-    """The template was rendered from its literal text, so it says "a event for
-    place". The event and the prefecture have to follow it as their own clips."""
+def test_voice_says_the_sentence_in_order(tmp_path: Path):
+    """The templates are lead-ins that stop before the variable parts, so the
+    sentence is assembled: "has issued a" + event + "for" + place."""
     from nostalgia import cli
 
     voice = _voice_dir(
-        tmp_path, "tmpl_weather_warning", "event_storm_warning", "pref_tokyo"
+        tmp_path, "tmpl_weather_warning", "event_storm_warning",
+        "word_for", "pref_tokyo",
     )
     clips = cli._voice_clips(_weather_alert(), voice)
 
     assert [c.stem for c in clips] == [
-        "tmpl_weather_warning", "event_storm_warning", "pref_tokyo",
+        "tmpl_weather_warning", "event_storm_warning", "word_for", "pref_tokyo",
     ]
 
 
@@ -464,7 +465,7 @@ def test_voice_names_the_actual_prefecture(tmp_path: Path):
 
     voice = _voice_dir(
         tmp_path, "tmpl_weather_warning", "event_storm_warning",
-        "pref_tokyo", "pref_kanagawa",
+        "word_for", "pref_tokyo", "pref_kanagawa",
     )
     clips = cli._voice_clips(_weather_alert("Kanagawa"), voice)
 
@@ -475,10 +476,14 @@ def test_voice_skips_a_missing_prefecture_rather_than_the_whole_alert(tmp_path: 
     """A silent place is better than a silent alert."""
     from nostalgia import cli
 
-    voice = _voice_dir(tmp_path, "tmpl_weather_warning", "event_storm_warning")
+    voice = _voice_dir(
+        tmp_path, "tmpl_weather_warning", "event_storm_warning", "word_for"
+    )
     clips = cli._voice_clips(_weather_alert("Okinawa"), voice)
 
-    assert [c.stem for c in clips] == ["tmpl_weather_warning", "event_storm_warning"]
+    assert [c.stem for c in clips] == [
+        "tmpl_weather_warning", "event_storm_warning", "word_for",
+    ]
 
 
 def test_voice_quake_names_the_epicentre(tmp_path: Path):
@@ -500,3 +505,90 @@ def test_voice_is_empty_when_the_library_is_absent(tmp_path: Path):
     from nostalgia import cli
 
     assert cli._voice_clips(_weather_alert(), tmp_path / "nope") == []
+
+
+# ---------------------------------------------------------------------- crawl
+def test_crawl_is_not_baked_into_the_card():
+    """A still card freezes the crawl at t=0, where x=w puts it off-screen.
+
+    The crawl therefore has to be a filter on the video, not on the card. This
+    is a source-level check because rendering a card needs real fonts, which the
+    test environment does not have.
+    """
+    import inspect
+
+    from nostalgia import alerts as eas
+
+    card_source = inspect.getsource(eas.render_card)
+    video_source = inspect.getsource(eas.render_video)
+
+    assert "_crawl(" not in card_source
+    assert "_crawl(" in video_source
+
+
+def test_crawl_filter_moves_with_time():
+    from nostalgia import alerts as eas
+
+    expr = eas._crawl("EMERGENCY", font=Path("f.ttf"), size=30, colour="white", y=640)
+
+    assert "mod(t*140" in expr
+    assert "x=w-mod" in expr
+
+
+def test_render_video_animates_the_crawl_when_given_one(tmp_path: Path, monkeypatch):
+    """The crawl filter has to reach ffmpeg, or the bar never appears."""
+    from nostalgia import alerts as eas
+
+    seen: list[list[str]] = []
+
+    class _Done:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(command, **kwargs):
+        seen.append(command)
+        Path(command[-1]).write_bytes(b"\0")
+        return _Done()
+
+    monkeypatch.setattr(eas.subprocess, "run", fake_run)
+    eas.render_video(
+        card=tmp_path / "card.png",
+        audio=tmp_path / "a.wav",
+        target=tmp_path / "out.mp4",
+        width=1280, height=720,
+        crawl="EMERGENCY - TOKYO -",
+        crawl_font=Path("f.ttf"),
+        crawl_stop_seconds=26.0,
+    )
+
+    command = seen[0]
+    assert "-vf" in command
+    vf = command[command.index("-vf") + 1]
+    assert "drawtext" in vf
+    assert "mod(t*140" in vf
+    assert "enable='lt(t,26.0)'" in vf
+
+
+def test_render_video_omits_the_filter_without_a_crawl(tmp_path: Path, monkeypatch):
+    from nostalgia import alerts as eas
+
+    seen: list[list[str]] = []
+
+    class _Done:
+        returncode = 0
+        stderr = ""
+
+    def fake_run(command, **kwargs):
+        seen.append(command)
+        Path(command[-1]).write_bytes(b"\0")
+        return _Done()
+
+    monkeypatch.setattr(eas.subprocess, "run", fake_run)
+    eas.render_video(
+        card=tmp_path / "card.png",
+        audio=tmp_path / "a.wav",
+        target=tmp_path / "out.mp4",
+        width=1280, height=720,
+    )
+
+    assert "-vf" not in seen[0]
