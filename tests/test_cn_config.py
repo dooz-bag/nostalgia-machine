@@ -23,7 +23,10 @@ def test_cn_channel_loads() -> None:
     assert ref.config.channel.number == "2"
     assert ref.config.channel.tvg_id == "cartoonnetwork.2"
     assert ref.config.era_year == 2002
-    assert ref.config.watermark.image == "cn-logo.png"
+    # Resolved against the channel's config dir, so the image is found wherever
+    # the process happens to be running from.
+    assert Path(ref.config.watermark.image).name == "cn-logo.png"
+    assert Path(ref.config.watermark.image).is_file()
 
 
 def test_cn_shows_include_the_core_five() -> None:
