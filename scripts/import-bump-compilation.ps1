@@ -49,7 +49,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Source,
 
-    [string]$Dest = 'media/channels/cartoon-network/bumps',
+    [string]$Dest = '',
+    [string]$Channel = '',
     [string]$Show = '',
     [int]$Era = 0,
     [int]$EraTo = 0,
@@ -76,6 +77,11 @@ function Resolve-Tool {
 $ffmpeg = Resolve-Tool 'ffmpeg'
 $ffprobe = Resolve-Tool 'ffprobe'
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $Dest) {
+    # Default follows the channel: the root channel keeps media/bumps, a
+    # secondary channel gets media/channels/<id>/bumps.
+    $Dest = if ($Channel) { "media/channels/$Channel/bumps" } else { 'media/bumps' }
+}
 if (-not [System.IO.Path]::IsPathRooted($Dest)) {
     $mediaRoot = if ($env:MEDIA_DIR) { $env:MEDIA_DIR } else { Join-Path $root 'media' }
     $Dest = Join-Path $mediaRoot ($Dest -replace '^media[\\/]', '')
@@ -238,5 +244,5 @@ foreach ($file in $files) {
 Write-Host "`n--- done ---" -ForegroundColor Cyan
 Write-Host "clips written: $total"
 if ($total -gt 0) {
-    Write-Host 'next: .\run.ps1 scan --channel cartoon-network' -ForegroundColor Green
+    Write-Host 'next: .\run.ps1 scan' -ForegroundColor Green
 }

@@ -826,9 +826,52 @@ def _normalise_shows(raw: Any) -> dict[str, Any]:
     raise ConfigError("shows must be a mapping of id -> show, or a list with 'id'")
 
 
-def load_config(config_dir: Path) -> RootConfig:
+def _deep_merge(base: Any, override: Any) -> Any:
+    """Merge *override* over *base*: mappings recurse, everything else replaces."""
+    if isinstance(base, dict) and isinstance(override, dict):
+        merged = dict(base)
+        for key, value in override.items():
+            merged[key] = _deep_merge(base[key], value) if key in base else value
+        return merged
+    return override
+
+
+def _root_config_dir(config_dir: Path) -> Path:
+    """The project's top-level ``config/`` for any channel config directory."""
+    config_dir = Path(config_dir)
+    if config_dir.name == "config":
+        return config_dir
+    # config/channels/<id> -> config
+    if config_dir.parent.name == "channels" and config_dir.parent.parent.name == "config":
+        return config_dir.parent.parent
+    return config_dir
+
+
+def load_defaults(config_dir: Path) -> dict[str, Any]:
+    """The shared ``defaults:`` block from ``config/channels.yaml``, if any.
+
+    One place for the settings every channel agrees on (the era window, the
+    encoding, the grid quantum). A channel's own file still wins wherever it
+    says something, so a channel can always opt out of a shared value.
+    """
+    registry = _root_config_dir(config_dir) / "channels.yaml"
+    if not registry.is_file():
+        return {}
+    try:
+        raw = _read_yaml(registry)
+    except ConfigError:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    defaults = raw.get("defaults")
+    return defaults if isinstance(defaults, dict) else {}
+
+
+def load_config(config_dir: Path, *, defaults: dict[str, Any] | None = None) -> RootConfig:
     """Load and cross-validate the whole config directory."""
     config_dir = Path(config_dir)
+    if defaults is None:
+        defaults = load_defaults(config_dir)
     errors: list[str] = []
 
     def load(name: str, *, required: bool = True) -> Any:
@@ -845,9 +888,29 @@ def load_config(config_dir: Path) -> RootConfig:
 
     raw_channel = load("channel.yaml")
     raw_shows = load("shows.yaml")
-    raw_continuity = load("continuity.yaml")
+    raw_continuity = load("continuity.yaml", required=False)
+    if not raw_continuity:
+        # Continuity is shared by default: a secondary channel that does not
+        # override it inherits the root channel's templates, so the two channels
+        # cannot drift apart by accident. A channel that wants its own break
+        # shape drops a continuity.yaml in its folder and that wins.
+        root_continuity = _root_config_dir(config_dir) / "continuity.yaml"
+        if root_continuity.is_file() and root_continuity.resolve() != (config_dir / "continuity.yaml").resolve():
+            try:
+                raw_continuity = _read_yaml(root_continuity)
+            except ConfigError as exc:
+                errors.append(str(exc))
+        if not raw_continuity:
+            errors.append("missing required file: continuity.yaml")
     raw_ads = load("ads.yaml", required=False)
     raw_bumps = load("bumps.yaml", required=False)
+
+    # Shared defaults sit *under* the channel's own files: anything the channel
+    # states wins, and a key it leaves out falls back to the project default.
+    if defaults:
+        raw_channel = _deep_merge(defaults.get("channel") or {}, raw_channel)
+        raw_ads = _deep_merge(defaults.get("ads") or {}, raw_ads)
+        raw_bumps = _deep_merge(defaults.get("bumps") or {}, raw_bumps)
 
     days: list[dict[str, Any]] = []
     for path in sorted((config_dir / "days").glob("*.y*ml")):
@@ -879,6 +942,8 @@ def load_config(config_dir: Path) -> RootConfig:
     if raw_bumps:
         payload["bumps"] = raw_bumps.get("bumps", raw_bumps)
     raw_watermark = load("watermark.yaml", required=False)
+    if defaults.get("watermark"):
+        raw_watermark = _deep_merge(defaults["watermark"], raw_watermark)
     if raw_watermark:
         watermark = dict(raw_watermark.get("watermark", raw_watermark))
         # The image is documented as relative to the channel's config directory,
@@ -892,7 +957,19 @@ def load_config(config_dir: Path) -> RootConfig:
     raw_programming = load("programming.yaml", required=False)
     if raw_programming:
         payload["programming"] = raw_programming.get("programming", raw_programming)
-    raw_alerts = load("alerts.yaml", required=False)
+    # Alerts are project-wide: one bulletin interrupts every channel, so the
+    # settings live at the top level and a channel's own alerts.yaml (if it has
+    # one) only overrides them.
+    root_alerts = _root_config_dir(config_dir) / "alerts.yaml"
+    raw_alerts: Any = {}
+    if root_alerts.is_file() and root_alerts.resolve() != (config_dir / "alerts.yaml").resolve():
+        try:
+            raw_alerts = _read_yaml(root_alerts)
+        except ConfigError:
+            raw_alerts = {}
+    own_alerts = load("alerts.yaml", required=False)
+    if own_alerts:
+        raw_alerts = _deep_merge(raw_alerts, own_alerts)
     if raw_alerts:
         payload["alerts"] = raw_alerts.get("alerts", raw_alerts)
     # `encoding` lives in channel.yaml beside `channel`, but it is a top-level
@@ -902,6 +979,8 @@ def load_config(config_dir: Path) -> RootConfig:
     raw_encoding = raw_channel.get("encoding")
     if raw_encoding:
         payload["encoding"] = raw_encoding
+    elif defaults.get("encoding"):
+        payload["encoding"] = defaults["encoding"]
 
     try:
         return RootConfig.model_validate(payload)
@@ -962,6 +1041,8 @@ def load_channels(config_dir: Path) -> list[ChannelRef]:
     entries = raw.get("channels", raw) if isinstance(raw, dict) else raw
     if not isinstance(entries, list) or not entries:
         raise ConfigError("channels.yaml must list at least one channel")
+    defaults = raw.get("defaults") if isinstance(raw, dict) else None
+    defaults = defaults if isinstance(defaults, dict) else {}
     refs: list[ChannelRef] = []
     seen_ids: set[str] = set()
     seen_numbers: set[str] = set()
@@ -977,7 +1058,7 @@ def load_channels(config_dir: Path) -> list[ChannelRef]:
         seen_ids.add(channel_id)
         relative = str(entry.get("config") or ".")
         channel_config_dir = (config_dir / relative).resolve()
-        config = load_config(channel_config_dir)
+        config = load_config(channel_config_dir, defaults=defaults)
         number = config.channel.number
         tvg_id = config.channel.tvg_id
         if number in seen_numbers:
@@ -1029,6 +1110,7 @@ __all__ = [
     "dump_config",
     "load_channels",
     "load_config",
+    "load_defaults",
     "parse_duration_ms",
     "parse_optional_date",
 ]

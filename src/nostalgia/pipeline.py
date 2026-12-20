@@ -527,7 +527,7 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
     """
     from .alerts import AlertError, select
 
-    state_path = paths.data_dir / "alerts.json"
+    state_path = paths.alerts_state
     if not state_path.is_file():
         return 0
     try:
@@ -670,7 +670,7 @@ def build(
         config,
         catalog,
         config_dir=paths.config_dir,
-        media_root=paths.media_root,
+        media_root=paths.channel_media_root,
         generated_dir=paths.generated_bumps_root,
     )
     if not context.rings:

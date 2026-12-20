@@ -980,10 +980,32 @@ Run a command against one channel with `--channel`:
 .\run.ps1 emit --channel cartoon-network
 ```
 
-`scan`, `emit`, `doctor` and `health` default to every enabled channel when
-`--channel` is omitted. The web UI for Cartoon Network is `web-cn` (port 8100);
-Adult Swim stays on `web` (port 8099). Prepare the Cartoon Network media with
-`scripts\prepare-cartoon-network.ps1` (run with `-DryRun` first).
+Every per-channel command (`scan`, `emit`, `doctor`, `bumps`, `conform`, `lines`,
+`music`, `tag`, `import`, `review`, `autotag`, `watermark`, `shows`) defaults to
+every enabled channel when `--channel` is omitted. `health` is the exception: it
+probes the root channel only, so a secondary channel with no media yet cannot
+make the stack unhealthy.
+
+One web UI serves both channels on port 8099. Use the channel switcher in the
+header, or `?channel=<id>` in the URL (`/config?channel=cartoon-network`). The
+`nostalgia serve --channel <id>` still pins a single channel if you want a
+dedicated instance.
+
+Shared settings live in the `defaults:` block of `config/channels.yaml` (era
+window, encoding, grid quantum, pod targets, bump cooldowns). A channel's own
+file wins wherever it says something, so a channel can always opt out. Continuity
+templates are shared the same way: a secondary channel with no `continuity.yaml`
+inherits the root channel's, and dropping one in its folder overrides it.
+
+Alerts are project-wide: `config/alerts.yaml` at the top level applies to every
+channel, and one rendered bulletin is spliced into all of them.
+
+Prepare a channel's media with `scripts\prepare-channel.ps1 -Channel <id>` (run
+with `-DryRun` first). Its collections live in `scripts/channels/<id>.json`, so
+adding a channel is a manifest plus a config folder rather than a new script.
+`prepare-cartoon-network.ps1` is a thin wrapper for the CN manifest. The import
+scripts take `-Channel <id>` and default their destination to that channel's
+media folder.
 
 Edit `config/channel.yaml`:
 

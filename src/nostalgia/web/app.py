@@ -318,6 +318,19 @@ header h1 {
 }
 header h1 .bracket { color: var(--accent); }
 header nav { margin-left: auto; }
+.channel-switch { display: flex; gap: 6px; }
+.channel-switch a {
+  color: var(--dim);
+  text-decoration: none;
+  font-size: 10px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+.channel-switch a:hover { color: var(--fg); border-color: var(--accent); }
+.channel-switch a.active { color: var(--fg); border-color: var(--accent); }
 header nav a {
   color: var(--dim);
   text-decoration: none;
@@ -802,6 +815,29 @@ def _brand(config: RootConfig) -> str | None:
     return name
 
 
+def _channel_switcher(
+    channels: Sequence[tuple[str, str]] | None,
+    current: str | None,
+    *,
+    base: str = "",
+) -> str:
+    """Links between the project's channels, or "" when there is only one.
+
+    ``channels`` is ``(id, name)`` pairs. The switcher is a plain set of links
+    carrying ``?channel=<id>``, so it works with no JavaScript and a bookmarked
+    URL keeps the channel it was on.
+    """
+    if not channels or len(channels) < 2:
+        return ""
+    links = []
+    for channel_id, name in channels:
+        active = ' class="active"' if channel_id == current else ""
+        links.append(
+            f'<a href="{base}?channel={quote_plus(channel_id)}"{active}>{_h(name)}</a>'
+        )
+    return f'<div class="channel-switch">{"".join(links)}</div>'
+
+
 def _page(
     title: str,
     body: str,
@@ -809,10 +845,14 @@ def _page(
     active: str = "",
     card: str = "ntsc",
     brand: str | None = None,
+    channels: Sequence[tuple[str, str]] | None = None,
+    current_channel: str | None = None,
+    channel_query: str = "",
 ) -> str:
     def nav(href: str, label: str) -> str:
         cls = ' class="active"' if href == active else ""
-        return f'<a href="{href}"{cls}>{label}</a>'
+        target = f"{href}?{channel_query}" if channel_query else href
+        return f'<a href="{target}"{cls}>{label}</a>'
 
     crt_class = "crt pal" if card == "pal" else "crt"
     standard = "EBU PAL" if card == "pal" else "SMPTE ECR 1-1978 NTSC"
@@ -821,6 +861,7 @@ def _page(
         if brand is None
         else f"{brand} machine"
     )
+    switcher = _channel_switcher(channels, current_channel)
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -831,6 +872,7 @@ def _page(
 {_test_card(card)}
 <header>
   <h1>{heading}</h1>
+  {switcher}
   <nav>{nav("/", "On now")}{nav("/schedule", "Schedule")}{nav("/bumps", "Bump review")}{nav("/commercials", "Commercials")}{nav("/rotation", "Rotation")}{nav("/imports", "Import media")}{nav("/lines", "Lines")}{nav("/config", "Config")}</nav>
 </header>
 <main>
@@ -958,7 +1000,12 @@ def _page(
 
 
 def create_app(paths: Paths, config: RootConfig) -> Any:
-    """Build the ASGI app. Imported lazily so the core has no FastAPI dependency."""
+    """Build the ASGI app. Imported lazily so the core has no FastAPI dependency.
+
+    One app serves every enabled channel in ``config/channels.yaml``. The
+    channel is chosen with ``?channel=<id>`` (or the ``nostalgia serve --channel``
+    default); a project with a single channel behaves exactly as before.
+    """
     try:
         from fastapi import FastAPI, Form, HTTPException
         from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -969,6 +1016,80 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
 
     app = FastAPI(title="Nostalgia Machine", docs_url=None, redoc_url=None)
     progress_tracker = _ProgressTracker()
+
+    # -- channel selection -------------------------------------------------
+    # The app is created for one channel (the CLI's --channel, or the root
+    # channel). Every request may name another with ?channel=<id>; the registry
+    # is re-read so a channel added while the server runs is reachable.
+    from ..config import load_channels
+    from ..pipeline import channel_paths
+
+    def _registry() -> list[tuple[str, str, Paths, RootConfig]]:
+        try:
+            refs = load_channels(paths.root_config_dir)
+        except ConfigError:
+            return [(paths.channel or "adult-swim", config.channel.name, paths, config)]
+        out: list[tuple[str, str, Paths, RootConfig]] = []
+        for ref in refs:
+            if not ref.enabled:
+                continue
+            out.append((ref.id, ref.config.channel.name, channel_paths(paths, ref), ref.config))
+        return out or [(paths.channel or "adult-swim", config.channel.name, paths, config)]
+
+    def _resolve(channel: str | None) -> tuple[str, Paths, RootConfig]:
+        entries = _registry()
+        if channel:
+            for channel_id, _name, channel_path, channel_config in entries:
+                if channel_id == channel:
+                    return channel_id, channel_path, channel_config
+        # No (or unknown) channel: the one this app was created for.
+        for channel_id, _name, channel_path, channel_config in entries:
+            if channel_path.config_dir.resolve() == paths.config_dir.resolve():
+                return channel_id, channel_path, channel_config
+        return entries[0]
+
+    def _channels() -> list[tuple[str, str]]:
+        return [(channel_id, name) for channel_id, name, _p, _c in _registry()]
+
+    def _shell(
+        title: str,
+        body: str,
+        *,
+        active: str = "",
+        channel: str | None = None,
+        card: str | None = None,
+        brand: str | None = None,
+    ) -> str:
+        channel_id, channel_path, channel_config = _resolve(channel)
+        query = f"channel={quote_plus(channel_id)}" if len(_channels()) > 1 else ""
+        return _page(
+            title,
+            body,
+            active=active,
+            card=card if card is not None else _card(channel_config),
+            brand=brand if brand is not None else _brand(channel_config),
+            channels=_channels(),
+            current_channel=channel_id,
+            channel_query=query,
+        )
+
+    def _channel_field(channel_id: str) -> str:
+        """Hidden input carrying the channel through a POST when there is a choice."""
+        if len(_channels()) <= 1:
+            return ""
+        return f'<input type="hidden" name="channel" value="{_h(channel_id)}">'
+
+    def _channel_suffix(channel_id: str) -> str:
+        """``&channel=<id>`` for a redirect, or "" when there is only one channel."""
+        if len(_channels()) <= 1:
+            return ""
+        return f"&channel={quote_plus(channel_id)}"
+
+    def _channel_query(channel_id: str) -> str:
+        """``?channel=<id>`` for a redirect, or "" when there is only one channel."""
+        if len(_channels()) <= 1:
+            return ""
+        return f"?channel={quote_plus(channel_id)}"
 
     @app.middleware("http")
     async def track_progress(request: Request, call_next: Callable) -> Any:
@@ -1011,22 +1132,25 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         return HTMLResponse(html)
 
     @app.get("/", response_class=HTMLResponse)
-    def index(skipped: str = "", built: str = "", resync: str = "") -> Any:
+    def index(
+        skipped: str = "", built: str = "", resync: str = "", channel: str | None = None
+    ) -> Any:
+        channel_id, paths, config = _resolve(channel)
         with Catalog(paths.catalog) as catalog:
             try:
                 state = now_playing(config, catalog, paths)
             except LookupError as exc:
                 return _render(
-                    _page(
+                    _shell(
                         "On now",
                         f'<div class="card"><p class="empty">{exc}</p>'
                         f'<p class="label">run: nostalgia scan &amp;&amp; nostalgia emit</p></div>',
                         active="/",
-                        card=_card(config),
-                        brand=_brand(config),
+                        channel=channel_id,
                     )
                 )
 
+        channel_field = _channel_field(channel_id)
         if state.current is None:
             current_html = '<p class="empty">Nothing scheduled right now.</p>'
         else:
@@ -1037,6 +1161,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 f"""
   <form method="post" action="/skip" class="skip-form" data-progress="Replanning after the skip">
     <input type="hidden" name="slot" value="{item.slot_index}">
+    {channel_field}
     <button type="submit">Skip this episode &rsaquo;</button>
   </form>
   <p class="hint">Swaps in the next episode from the same show and replans. The
@@ -1102,10 +1227,14 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
     <span><i style="background:var(--pluge-hi)"></i>pluge +4</span>
   </div>
 </div>"""
-        return _render(_page("On now", body, active="/", card=_card(config), brand=_brand(config)))
+        return _render(_shell("On now", body, active="/", channel=channel_id))
 
     @app.post("/skip")
-    def skip(request: Request, slot: str = Form(...)) -> Any:
+    def skip(
+        request: Request, slot: str = Form(...), channel: str | None = Form(None)
+    ) -> Any:
+        # The channel is a hidden field on the form, so a skip on the second
+        # channel replans that channel and not the root one.
         """Skip one episode, then replan so the stream actually changes.
 
         Deliberately *not* "skip whatever is on now": during a break that is a
@@ -1117,13 +1246,16 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         from ..skip import load_overrides as _load
         from ..skip import request_skip as _request
 
+        channel_id, paths, config = _resolve(channel)
+        suffix = _channel_suffix(channel_id)
         report_progress(request, "Finding the episode to skip")
         try:
             target = int(slot)
         except ValueError:
             fail_progress(request, "The slot number was not valid")
             return RedirectResponse(
-                "/?skipped=" + quote_plus("That is not a slot number"), status_code=303
+                "/?skipped=" + quote_plus("That is not a slot number") + suffix,
+                status_code=303,
             )
 
         with Catalog(paths.catalog) as catalog:
@@ -1133,7 +1265,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             except LookupError as exc:
                 fail_progress(request, "Could not load the current schedule")
                 return RedirectResponse(
-                    "/?skipped=" + quote_plus(str(exc)), status_code=303
+                    "/?skipped=" + quote_plus(str(exc)) + suffix, status_code=303
                 )
 
             playing = next(
@@ -1143,7 +1275,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             if playing is None:
                 fail_progress(request, "That slot has no episode to skip")
                 return RedirectResponse(
-                    "/?skipped=" + quote_plus("That slot has no episode to skip"),
+                    "/?skipped=" + quote_plus("That slot has no episode to skip") + suffix,
                     status_code=303,
                 )
             _request(
@@ -1163,13 +1295,15 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             failure=lambda label: fail_progress(request, label),
         ).replace("saved, but", "skip saved, but")
         return RedirectResponse(
-            f"/?skipped={quote_plus(label)}&built={quote_plus(message)}",
+            f"/?skipped={quote_plus(label)}&built={quote_plus(message)}{suffix}",
             status_code=303,
         )
 
     @app.post("/schedule/replan")
-    def replan_schedule(request: Request) -> Any:
+    def replan_schedule(request: Request, channel: str | None = Form(None)) -> Any:
         """Build the settings into a staged schedule. The stream does not change."""
+        channel_id, paths, config = _resolve(channel)
+        suffix = _channel_suffix(channel_id)
         current = _reload(config, paths)
         message = queue_deploy(
             current,
@@ -1178,12 +1312,14 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             failure=lambda label: fail_progress(request, label),
         )
         return RedirectResponse(
-            f"/schedule?built={quote_plus(message)}", status_code=303
+            f"/schedule?built={quote_plus(message)}{suffix}", status_code=303
         )
 
     @app.post("/schedule/launch")
-    def launch_schedule(request: Request) -> Any:
+    def launch_schedule(request: Request, channel: str | None = Form(None)) -> Any:
         """Swap the staged schedule in, at the end of what is on air."""
+        channel_id, paths, config = _resolve(channel)
+        suffix = _channel_suffix(channel_id)
         current = _reload(config, paths)
         try:
             message = _launch(
@@ -1194,17 +1330,19 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         except (LookupError, ValueError) as exc:
             fail_progress(request, "Schedule launch could not complete")
             return RedirectResponse(
-                f"/schedule?error={quote_plus(str(exc))}", status_code=303
+                f"/schedule?error={quote_plus(str(exc))}{suffix}", status_code=303
             )
         return RedirectResponse(
-            f"/schedule?launched={quote_plus(message)}", status_code=303
+            f"/schedule?launched={quote_plus(message)}{suffix}", status_code=303
         )
 
     @app.post("/schedule/cancel")
-    def cancel_schedule(request: Request) -> Any:
+    def cancel_schedule(request: Request, channel: str | None = Form(None)) -> Any:
         """Throw the staged schedule away and keep serving what is on air."""
         from ..deploy import cancel as discard
 
+        channel_id, paths, config = _resolve(channel)
+        suffix = _channel_suffix(channel_id)
         report_progress(request, "Discarding the staged schedule")
         removed = discard(_request_deploy_paths(paths))
         # The staged map describes the schedule that was just thrown away; leaving
@@ -1212,15 +1350,22 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         (paths.data_dir / "rotation-map.pending.json").unlink(missing_ok=True)
         noun = "file" if removed == 1 else "files"
         return RedirectResponse(
-            f"/schedule?launched={quote_plus(f'pending schedule discarded ({removed} {noun})')}",
+            f"/schedule?launched={quote_plus(f'pending schedule discarded ({removed} {noun})')}{suffix}",
             status_code=303,
         )
 
     @app.get("/schedule", response_class=HTMLResponse)
-    def schedule(saved: str = "", built: str = "", launched: str = "", error: str = "") -> Any:
+    def schedule(
+        saved: str = "",
+        built: str = "",
+        launched: str = "",
+        error: str = "",
+        channel: str | None = None,
+    ) -> Any:
         # Read what is on disk rather than what was loaded at startup: a save -- or
         # a hand edit -- happens after this process starts, and rendering the
         # stale values would make the page look like it ignored the change.
+        channel_id, paths, config = _resolve(channel)
         current = _reload(config, paths)
         with Catalog(paths.catalog) as catalog:
             episodes = catalog.episodes()
@@ -1235,6 +1380,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 error=error,
                 paths=paths,
                 brand=_brand(current),
+                channels=_channels(),
+                current_channel=channel_id,
             )
         )
 
@@ -1252,7 +1399,10 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         pinned_episode: list[str] = Form(default=[]),
         shuffle_shows: list[str] = Form(default=[]),
         shuffle_order: str = Form("random"),
+        channel: str | None = Form(None),
     ) -> Any:
+        channel_id, paths, config = _resolve(channel)
+        suffix = _channel_suffix(channel_id)
         report_progress(request, "Validating schedule settings")
         current = _reload(config, paths)
         # "Every show ticked" is the same instruction as "no restriction", and the
@@ -1311,6 +1461,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     card=_card(current),
                     error=str(exc),
                     brand=_brand(current),
+                    channels=_channels(),
+                    current_channel=channel_id,
                 )
             )
 
@@ -1330,7 +1482,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             fail_progress(request, "Schedule planning failed")
             message = quote_plus(f"Schedule saved, but planning failed: {exc}")
             return RedirectResponse(
-                f"/schedule?error={message}",
+                f"/schedule?error={message}{suffix}",
                 status_code=303,
             )
         try:
@@ -1343,11 +1495,11 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             fail_progress(request, "Schedule launch could not complete")
             message = quote_plus(f"Schedule saved, but launch failed: {exc}")
             return RedirectResponse(
-                f"/schedule?error={message}",
+                f"/schedule?error={message}{suffix}",
                 status_code=303,
             )
         return RedirectResponse(
-            f"/schedule?launched={quote_plus(message)}", status_code=303
+            f"/schedule?launched={quote_plus(message)}{suffix}", status_code=303
         )
 
     @app.post("/bumps/placement/{family}")
@@ -1360,6 +1512,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             str(key): ("" if value is None else str(value))
             for key, value in form_data.items()
         }
+        channel_id, paths, config = _resolve(str(form_data.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         try:
             form = parse_placement(family, submitted)
 
@@ -1403,10 +1557,11 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         query = f"saved={quote_plus(FAMILY_LABELS.get(family, family))}"
         if message:
             query += f"&built={quote_plus(message)}"
-        return RedirectResponse(f"/bumps?{query}", status_code=303)
+        return RedirectResponse(f"/bumps?{query}{suffix}", status_code=303)
 
     @app.get("/bumps", response_class=HTMLResponse)
-    def bumps(saved: str = "", built: str = "") -> Any:
+    def bumps(saved: str = "", built: str = "", channel: str | None = None) -> Any:
+        channel_id, paths, config = _resolve(channel)
         with Catalog(paths.catalog) as catalog:
             pending = pending_tags(catalog)
             shows = sorted(config.shows)
@@ -1416,7 +1571,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 _bumps_body(_reload(config, paths), paths, saved=saved, built=built)
                 + '<div class="card"><p class="empty">Every bump has a confirmed subject.</p></div>'
             )
-            return _render(_page("Bumpers", body, active="/bumps", card=_card(config), brand=_brand(config)))
+            return _render(_shell("Bumpers", body, active="/bumps", channel=channel_id))
 
         positions = ("", "INTO", "OUT", "NEXT", "AFTER")
         cards = []
@@ -1443,6 +1598,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
      <b>{_h(item.subject or "unknown")}</b> &middot; from {_h(item.source)}
      &middot; {item.confidence:.0%}</p>
   <form method="post" action="/bumps/{_h(item.key)}">
+    {_channel_field(channel_id)}
     <select name="subject">{options}</select>
     <select name="position">{position_options}</select>
     <input name="era" placeholder="era" size="5" inputmode="numeric">
@@ -1461,7 +1617,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             + '<h2 class="category">Review queue</h2>'
             + body
         )
-        return _render(_page("Bumpers", body, active="/bumps", card=_card(config), brand=_brand(config)))
+        return _render(_shell("Bumpers", body, active="/bumps", channel=channel_id))
 
     @app.post("/bumps/{key:path}")
     def confirm(
@@ -1469,7 +1625,10 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         subject: str = Form(...),
         position: str = Form(""),
         era: str = Form(""),
+        channel: str | None = Form(None),
     ) -> Any:
+        channel_id, paths, config = _resolve(channel)
+        suffix = _channel_suffix(channel_id)
         try:
             apply_tag(
                 Catalog(paths.catalog),
@@ -1480,12 +1639,17 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             )
         except (LookupError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return RedirectResponse("/bumps", status_code=303)
+        return RedirectResponse(f"/bumps{suffix}", status_code=303)
 
     @app.get("/commercials", response_class=HTMLResponse)
     def commercials(
-        all: str = "", saved: str = "", built: str = "", error: str = ""
+        all: str = "",
+        saved: str = "",
+        built: str = "",
+        error: str = "",
+        channel: str | None = None,
     ) -> Any:
+        channel_id, paths, config = _resolve(channel)
         current = _reload(config, paths)
         with Catalog(paths.catalog) as catalog:
             body = commercials_body(
@@ -1498,12 +1662,13 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 built=built,
                 error=error,
             )
-        return _render(_page("Commercials", body, active="/commercials", card=_card(current), brand=_brand(current)))
+        return _render(_shell("Commercials", body, active="/commercials", channel=channel_id))
 
     @app.get("/rotation", response_class=HTMLResponse)
-    def rotation(period: str = "30d") -> Any:
+    def rotation(period: str = "30d", channel: str | None = None) -> Any:
         if period not in PERIODS:
             raise HTTPException(status_code=400, detail="unsupported rotation period")
+        channel_id, paths, config = _resolve(channel)
         current = _reload(config, paths)
         with Catalog(paths.catalog) as catalog:
             playback = PlaybackStore(paths.catalog)
@@ -1513,12 +1678,17 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 period=period,
                 playback=playback,
             )
-        return _render(_page("Rotation", body, active="/rotation", card=_card(current), brand=_brand(current)))
+        return _render(_shell("Rotation", body, active="/rotation", channel=channel_id))
 
     @app.get("/imports", response_class=HTMLResponse)
     def imports_page(
-        imported: str = "", source: str = "", built: str = "", error: str = ""
+        imported: str = "",
+        source: str = "",
+        built: str = "",
+        error: str = "",
+        channel: str | None = None,
     ) -> Any:
+        channel_id, paths, config = _resolve(channel)
         message = (
             f"Imported {imported} clip(s) from {source}. The source video is unchanged."
             if imported
@@ -1542,10 +1712,14 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 f'<p class="hint">Schedule update: {_h(built)}. '
                 '<a href="/schedule">Open Schedule</a>.</p>'
             )
-        return _render(_page("Media import", body, active="/imports", card=_card(current), brand=_brand(current)))
+        return _render(_shell("Media import", body, active="/imports", channel=channel_id))
 
     @app.post("/imports/analyze")
-    def analyze_import(request: Request, filename: str = Form(...)) -> Any:
+    def analyze_import(
+        request: Request, filename: str = Form(...), channel: str | None = Form(None)
+    ) -> Any:
+        channel_id, paths, config = _resolve(channel)
+        suffix = _channel_suffix(channel_id)
         report_progress(request, "Analyzing video and detecting scene cuts")
         try:
             analysis = analyze_source(paths, filename)
@@ -1553,16 +1727,17 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             fail_progress(request, "Video analysis failed")
             current = _reload(config, paths)
             return HTMLResponse(
-                _page(
+                _shell(
                     "Media import",
                     imports_web.imports_body(paths, current, error=str(exc)),
                     active="/imports",
-                    card=_card(current),
-                    brand=_brand(current),
+                    channel=channel_id,
                 ),
                 status_code=400,
             )
-        return RedirectResponse(f"/imports/review/{analysis.token}", status_code=303)
+        return RedirectResponse(
+            f"/imports/review/{analysis.token}{suffix}", status_code=303
+        )
 
     @app.get("/imports/source/{filename:path}")
     def import_source(filename: str) -> Any:
@@ -1583,8 +1758,9 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
 
     @app.get("/imports/review-queue", response_class=HTMLResponse)
     def import_review_queue(
-        error: str = "", message: str = "", built: str = ""
+        error: str = "", message: str = "", built: str = "", channel: str | None = None
     ) -> Any:
+        channel_id, paths, config = _resolve(channel)
         current = _reload(config, paths)
         try:
             clips, issues = pending_import_clips_with_issues(paths)
@@ -1602,7 +1778,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 '<a href="/schedule">Open Schedule</a>.</p>'
             )
         return _render(
-            _page("Review cut clips", body, active="/imports", card=_card(current), brand=_brand(current))
+            _shell("Review cut clips", body, active="/imports", channel=channel_id)
         )
 
     @app.post("/imports/cut")
@@ -1610,6 +1786,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         form = await request.form()
         token = str(form.get("token") or "")
         segment_text = str(form.get("segments") or "")
+        channel_id, paths, config = _resolve(str(form.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         current = _reload(config, paths)
         analysis = None
         try:
@@ -1627,12 +1805,11 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             fail_progress(request, "Cutting clips failed")
             if analysis is None:
                 return HTMLResponse(
-                    _page(
+                    _shell(
                         "Media import",
                         imports_web.imports_body(paths, current, error=str(exc)),
                         active="/imports",
-                        card=_card(current),
-                        brand=_brand(current),
+                        channel=channel_id,
                     ),
                     status_code=400,
                 )
@@ -1643,20 +1820,19 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             if not isinstance(previous, list):
                 previous = []
             return HTMLResponse(
-                _page(
+                _shell(
                     "Review video",
                     imports_web.imports_body(
                         paths, current, analysis=analysis, error=str(exc),
                         prior_segments=previous,
                     ),
                     active="/imports",
-                    card=_card(current),
-                    brand=_brand(current),
+                    channel=channel_id,
                 ),
                 status_code=400,
             )
         return RedirectResponse(
-            f"/imports/review-queue?message={quote_plus(f'{len(staged)} clip(s) cut and ready for review')}",
+            f"/imports/review-queue?message={quote_plus(f'{len(staged)} clip(s) cut and ready for review')}{suffix}",
             status_code=303,
         )
 
@@ -1664,6 +1840,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
     async def classify_import_clip(clip_id: str, request: Request) -> Any:
         form = await request.form()
         classification = str(form.get("classification") or "")
+        channel_id, paths, config = _resolve(str(form.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         current = _reload(config, paths)
         try:
             classified_path = classify_pending_clip(
@@ -1686,12 +1864,12 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 exc = MediaImportError(f"{exc} {listing_exc}")
             body = imports_web.review_queue_body(clips, current, error=str(exc))
             return HTMLResponse(
-                _page("Review cut clips", body, active="/imports", card=_card(current), brand=_brand(current)),
+                _shell("Review cut clips", body, active="/imports", channel=channel_id),
                 status_code=400,
             )
         if classification == "trash":
             return RedirectResponse(
-                "/imports/review-queue?message=Cut+clip+trashed+%28source+unchanged%29",
+                f"/imports/review-queue?message=Cut+clip+trashed+%28source+unchanged%29{suffix}",
                 status_code=303,
             )
 
@@ -1702,40 +1880,39 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 scan(current, catalog, paths)
         except (OSError, sqlite3.Error, ValueError) as exc:
             return RedirectResponse(
-                f"/imports/review-queue?error={quote_plus(f'Clip saved to {classified_path}, but the catalog could not refresh: {exc}. Run nostalgia scan.')}",
+                f"/imports/review-queue?error={quote_plus(f'Clip saved to {classified_path}, but the catalog could not refresh: {exc}. Run nostalgia scan.')}{suffix}",
                 status_code=303,
             )
         built = queue_deploy(current, paths)
         return RedirectResponse(
             f"/imports/review-queue?message={quote_plus(f'Saved as {classification}')}"
-            f"&built={quote_plus(built)}",
+            f"&built={quote_plus(built)}{suffix}",
             status_code=303,
         )
 
     @app.get("/imports/review/{token}", response_class=HTMLResponse)
-    def review_import(token: str, error: str = "") -> Any:
+    def review_import(token: str, error: str = "", channel: str | None = None) -> Any:
+        channel_id, paths, config = _resolve(channel)
         try:
             analysis, _ = load_analysis(paths, token)
         except MediaImportError as exc:
             current = _reload(config, paths)
             return HTMLResponse(
-                _page(
+                _shell(
                     "Media import",
                     imports_web.imports_body(paths, current, error=str(exc)),
                     active="/imports",
-                    card=_card(current),
-                    brand=_brand(current),
+                    channel=channel_id,
                 ),
                 status_code=404,
             )
         current = _reload(config, paths)
         return _render(
-            _page(
+            _shell(
                 "Review video",
                 imports_web.imports_body(paths, current, analysis=analysis, error=error),
                 active="/imports",
-                card=_card(current),
-                brand=_brand(current),
+                channel=channel_id,
             )
         )
 
@@ -1747,6 +1924,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         bump_subject = str(form.get("bump_subject") or "neutral")
         bump_era = str(form.get("bump_era") or "")
         segment_text = str(form.get("segments") or "")
+        channel_id, paths, config = _resolve(str(form.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         current = _reload(config, paths)
         analysis = None
         try:
@@ -1772,12 +1951,11 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             fail_progress(request, "Clip export failed")
             if analysis is None:
                 return HTMLResponse(
-                    _page(
+                    _shell(
                         "Media import",
                         imports_web.imports_body(paths, current, error=str(exc)),
                         active="/imports",
-                        card=_card(current),
-                        brand=_brand(current),
+                        channel=channel_id,
                     ),
                     status_code=400,
                 )
@@ -1788,7 +1966,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             if not isinstance(previous, list):
                 previous = []
             return HTMLResponse(
-                _page(
+                _shell(
                     "Review video",
                     imports_web.imports_body(
                         paths,
@@ -1801,8 +1979,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                         bump_era=bump_era,
                     ),
                     active="/imports",
-                    card=_card(current),
-                    brand=_brand(current),
+                    channel=channel_id,
                 ),
                 status_code=400,
             )
@@ -1816,7 +1993,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         except (OSError, sqlite3.Error, ValueError) as exc:
             fail_progress(request, "Catalog refresh failed")
             return HTMLResponse(
-                _page(
+                _shell(
                     "Media import",
                     imports_web.imports_body(
                         paths,
@@ -1827,8 +2004,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                         ),
                     ),
                     active="/imports",
-                    card=_card(current),
-                    brand=_brand(current),
+                    channel=channel_id,
                 ),
                 status_code=500,
             )
@@ -1840,15 +2016,16 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         )
         return RedirectResponse(
             f"/imports?imported={len(exported)}"
-            f"&source={quote_plus(analysis.source_name)}&built={quote_plus(built)}",
+            f"&source={quote_plus(analysis.source_name)}&built={quote_plus(built)}{suffix}",
             status_code=303,
         )
 
     @app.get("/lines", response_class=HTMLResponse)
-    def lines_page(saved: str = "", error: str = "") -> Any:
+    def lines_page(saved: str = "", error: str = "", channel: str | None = None) -> Any:
+        channel_id, paths, config = _resolve(channel)
         current = _reload(config, paths)
         body = lines_web.lines_body(current, paths, saved=saved, error=error)
-        return _render(_page("Lines", body, active="/lines", card=_card(current), brand=_brand(current)))
+        return _render(_shell("Lines", body, active="/lines", channel=channel_id))
 
     @app.post("/lines/{action}")
     async def lines_action(action: str, request: Request) -> Any:
@@ -1858,6 +2035,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         failures: the model being offline is an ordinary state, not a server error.
         """
         form_data = await request.form()
+        channel_id, paths, config = _resolve(str(form_data.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         current = _reload(config, paths)
         try:
             if action == "generate":
@@ -1881,8 +2060,12 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         except HTTPException:
             raise
         except (LookupError, ValueError, lines_web.bl.ModelError) as exc:
-            return RedirectResponse("/lines?error=" + quote_plus(str(exc)), status_code=303)
-        return RedirectResponse("/lines?saved=" + quote_plus(message), status_code=303)
+            return RedirectResponse(
+                "/lines?error=" + quote_plus(str(exc)) + suffix, status_code=303
+            )
+        return RedirectResponse(
+            "/lines?saved=" + quote_plus(message) + suffix, status_code=303
+        )
 
     @app.post("/commercials/family/{action}")
     async def toggle_family(action: str, request: Request) -> Any:
@@ -1895,11 +2078,14 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             raise HTTPException(status_code=404, detail=f"no action {action!r}")
         report_progress(request, "Updating commercial availability")
         form_data = await request.form()
+        channel_id, paths, config = _resolve(str(form_data.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         family = str(form_data.get("family") or "")
         if not family:
             fail_progress(request, "No commercial compilation was selected")
             return RedirectResponse(
-                "/commercials?error=" + quote_plus("No compilation was named"), status_code=303
+                "/commercials?error=" + quote_plus("No compilation was named") + suffix,
+                status_code=303,
             )
         with Catalog(paths.catalog) as catalog:
             try:
@@ -1907,7 +2093,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             except LookupError as exc:
                 fail_progress(request, "The selected compilation was not found")
                 return RedirectResponse(
-                    "/commercials?error=" + quote_plus(str(exc)), status_code=303
+                    "/commercials?error=" + quote_plus(str(exc)) + suffix,
+                    status_code=303,
                 )
         built = queue_deploy(
             config,
@@ -1916,7 +2103,7 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             failure=lambda label: fail_progress(request, label),
         )
         return RedirectResponse(
-            f"/commercials?saved={quote_plus(message)}&built={quote_plus(built)}",
+            f"/commercials?saved={quote_plus(message)}&built={quote_plus(built)}{suffix}",
             status_code=303,
         )
 
@@ -1932,11 +2119,14 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             raise HTTPException(status_code=404, detail=f"no action {action!r}")
         report_progress(request, "Updating commercial availability")
         form_data = await request.form()
+        channel_id, paths, config = _resolve(str(form_data.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         key = str(form_data.get("key") or "")
         if not key:
             fail_progress(request, "No commercial file was selected")
             return RedirectResponse(
-                "/commercials?error=" + quote_plus("No file was named"), status_code=303
+                "/commercials?error=" + quote_plus("No file was named") + suffix,
+                status_code=303,
             )
 
         with Catalog(paths.catalog) as catalog:
@@ -1945,7 +2135,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             except LookupError as exc:
                 fail_progress(request, "The selected commercial was not found")
                 return RedirectResponse(
-                    "/commercials?error=" + quote_plus(str(exc)), status_code=303
+                    "/commercials?error=" + quote_plus(str(exc)) + suffix,
+                    status_code=303,
                 )
 
         built = queue_deploy(
@@ -1955,14 +2146,19 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             failure=lambda label: fail_progress(request, label),
         )
         return RedirectResponse(
-            f"/commercials?saved={quote_plus(message)}&built={quote_plus(built)}",
+            f"/commercials?saved={quote_plus(message)}&built={quote_plus(built)}{suffix}",
             status_code=303,
         )
 
     @app.get("/config", response_class=HTMLResponse)
     def config_page(
-        saved: str = "", built: str = "", error: str = "", launched: str = ""
+        saved: str = "",
+        built: str = "",
+        error: str = "",
+        launched: str = "",
+        channel: str | None = None,
     ) -> Any:
+        channel_id, paths, config = _resolve(channel)
         return _render(
             _config_page(
                 _reload(config, paths),
@@ -1973,6 +2169,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                 error=error,
                 launched=launched,
                 brand=_brand(config),
+                channels=_channels(),
+                current_channel=channel_id,
             )
         )
 
@@ -1993,6 +2191,8 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         submitted = {
             str(key): ("" if value is None else str(value)) for key, value in form.items()
         }
+        channel_id, paths, config = _resolve(str(form.get("channel") or "") or None)
+        suffix = _channel_suffix(channel_id)
         before = _snapshot(paths, [entry for entry in SETTINGS])
         try:
             written = save_all(paths.config_dir, submitted)
@@ -2005,7 +2205,15 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
             _restore(paths, before)
             fail_progress(request, "Settings were rejected")
             return _render(
-                _config_page(_reload(config, paths), paths, card=_card(config), error=str(exc), brand=_brand(config))
+                _config_page(
+                    _reload(config, paths),
+                    paths,
+                    card=_card(config),
+                    error=str(exc),
+                    brand=_brand(config),
+                    channels=_channels(),
+                    current_channel=channel_id,
+                )
             )
         except ConfigError as exc:
             _restore(paths, before)
@@ -2017,7 +2225,9 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     card=_card(config),
                     error=f"That would leave the config invalid, so nothing was saved:\n{exc}",
                     brand=_brand(config),
-            )
+                    channels=_channels(),
+                    current_channel=channel_id,
+                )
             )
         except OSError as exc:
             _restore(paths, before)
@@ -2029,7 +2239,9 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
                     card=_card(config),
                     error=f"Settings could not be saved; no changes were kept: {exc}",
                     brand=_brand(config),
-            )
+                    channels=_channels(),
+                    current_channel=channel_id,
+                )
             )
 
         names = [f"{title} ({len(changed)})" for title, changed in written]
@@ -2046,10 +2258,11 @@ def create_app(paths: Paths, config: RootConfig) -> Any:
         query = f"saved={quote_plus('|'.join(names))}" if names else ""
         if message:
             query += ("&" if query else "") + f"built={quote_plus(message)}"
-        return RedirectResponse(f"/config?{query}", status_code=303)
+        return RedirectResponse(f"/config?{query}{suffix}", status_code=303)
 
     @app.get("/api/now")
-    def api_now() -> dict:
+    def api_now(channel: str | None = None) -> dict:
+        channel_id, paths, config = _resolve(channel)
         with Catalog(paths.catalog) as catalog:
             state = now_playing(config, catalog, paths)
         return {
@@ -2332,6 +2545,8 @@ def _schedule_page(
     launched: str = "",
     paths: Paths | None = None,
     brand: str | None = None,
+    channels: Sequence[tuple[str, str]] | None = None,
+    current_channel: str | None = None,
 ) -> str:
     """The schedule editor.
 
@@ -2466,11 +2681,17 @@ def _schedule_page(
         )
 
     pending = pending_deploy(config, paths) if paths is not None else ""
+    channel_field = (
+        f'<input type="hidden" name="channel" value="{_h(current_channel)}">'
+        if channels and len(channels) > 1 and current_channel
+        else ""
+    )
     body = f"""
 {banner}
 {pending}
 <div class="card">
   <form method="post" action="/schedule" data-progress="Saving, planning, and launching the schedule">
+    {channel_field}
     <p class="label">Programming mode</p>
     <div class="modes">
       {mode_radio("dayparts", "Day files")}
@@ -2536,6 +2757,13 @@ def _schedule_page(
         active="/schedule",
         card=card,
         brand=brand if brand is not None else _brand(config),
+        channels=channels,
+        current_channel=current_channel,
+        channel_query=(
+            f"channel={quote_plus(current_channel)}"
+            if channels and len(channels) > 1 and current_channel
+            else ""
+        ),
     )
 
 
@@ -2550,6 +2778,8 @@ def _config_page(
     error: str = "",
     launched: str = "",
     brand: str | None = None,
+    channels: Sequence[tuple[str, str]] | None = None,
+    current_channel: str | None = None,
 ) -> str:
     """The settings editor: every editable field in every file, grouped by purpose.
 
@@ -2607,9 +2837,15 @@ def _config_page(
     )
 
     save_button = '<button type="submit">Save changes</button>'
+    channel_field = (
+        f'<input type="hidden" name="channel" value="{_h(current_channel)}">'
+        if channels and len(channels) > 1 and current_channel
+        else ""
+    )
     body.append(
         f"""
 <form method="post" action="/config" class="settings-form" novalidate data-progress="Saving and validating settings">
+  {channel_field}
   <div class="save-bar">
     <p class="label">Settings</p>
     {save_button}
@@ -2629,6 +2865,13 @@ def _config_page(
         active="/config",
         card=card,
         brand=brand if brand is not None else _brand(config),
+        channels=channels,
+        current_channel=current_channel,
+        channel_query=(
+            f"channel={quote_plus(current_channel)}"
+            if channels and len(channels) > 1 and current_channel
+            else ""
+        ),
     )
 
 
@@ -2763,7 +3006,7 @@ def _bumps_body(
     body = [
         '<div class="panel-block">',
         '<p class="label">Bump placement</p>',
-        '<p class="hint">How many [adult swim] continuity cards air around each '
+        f'<p class="hint">How many {_h(config.channel.name)} continuity cards air around each '
         "programme, and exactly where. One panel per slot length: the channel "
         "picks the panel that matches how long the show's slot is. "
         "<code>Before</code> and <code>After</code> and <code>Before the next</code> "
@@ -2780,21 +3023,26 @@ def _bumps_body(
             + "</div>"
         )
 
+    channel_field = (
+        f'<input type="hidden" name="channel" value="{_h(paths.channel)}">'
+        if paths.channel
+        else ""
+    )
     for form in forms:
-        body.append(_bumps_panel(form))
+        body.append(_bumps_panel(form, channel_field=channel_field))
 
     body.append(
         '<div class="panel-block"><p class="label">Why these numbers matter</p>'
         '<p class="hint">A card must fit its slot or it is skipped, so raising a '
         "count does not guarantee it airs -- the break has to have room. The "
         "<code>Capped at</code> length is what stops a 15-second card being rejected: "
-        "the classic [adult swim] text bumps run 15.0-15.4s, so anything below 16 "
+        "the classic text bumps run 15.0-15.4s, so anything below 16 "
         "silently drops most of the archive.</p></div>"
     )
     return "".join(body)
 
 
-def _bumps_panel(form) -> str:
+def _bumps_panel(form, *, channel_field: str = "") -> str:
     family = form.family
     rows = [
         _count_row(f"{family}.into", "Before the show starts", form.into,
@@ -2814,6 +3062,7 @@ def _bumps_panel(form) -> str:
   <p class="label">{_h(FAMILY_LABELS.get(family, family))}</p>
   <p class="hint">{form.total_cards()} card(s) per slot across all points.</p>
   <form method="post" action="/bumps/placement/{_h(family)}" data-progress="Saving continuity settings">
+    {channel_field}
     {''.join(rows)}
     <div class="field narrow">
       <label for="f-{family}-max">Capped at (seconds)</label>

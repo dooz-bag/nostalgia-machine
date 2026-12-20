@@ -43,7 +43,11 @@ services:
       - ./channels:/app/channels
       # The bump renderer writes here, so the media mount must expose it.
       - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated
-      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated
+      # Every secondary channel's bumps/generated and derived/ live under
+      # media/channels/<id>/. Mounting the whole tree rw means a new channel
+      # needs no compose edit: the media mount above is read-only, and this
+      # nested mount is what lets the renderer and the watermark card write.
+      - ${MEDIA_DIR:-./media}/channels:/app/media/channels
       # The watermark card is rendered here (overlay mode). It has to live under
       # media/ -- the streamer mounts only that tree, so a card in data/ is
       # written but never readable by the process that composites it -- yet the
@@ -54,7 +58,6 @@ services:
       # a directory the streamer never sees, and every item then fails its probe
       # with "No such file or directory" and falls back to black.
       - ${MEDIA_DIR:-./media}/derived:/app/media/derived
-      - ${MEDIA_DIR:-./media}/channels/cartoon-network/derived:/app/media/channels/cartoon-network/derived
     # Regenerate the plan on a loop. `emit` is idempotent, so re-running is safe
     # and is what keeps the horizon rolling without a restart.
     command:
@@ -64,6 +67,7 @@ services:
         nost_run() { python -m nostalgia.cli --root /app "$$@"; }
         nost_run scan || true
         if [ "$${GENERATE_BUMPS:-false}" = "true" ]; then
+          # Every enabled channel: the command iterates the registry.
           nost_run bumps || true
         fi
         while true; do
@@ -125,20 +129,23 @@ services:
       - ./config:/app/config
       - ${MEDIA_DIR:-./media}:/app/media:ro
       # User-managed video input for the website's mixed-media review workflow.
-      - ./media/imports:/app/media/imports
+      # Follows MEDIA_DIR like every other media mount.
+      - ${MEDIA_DIR:-./media}/imports:/app/media/imports
       - ./data:/app/data
       - ./playout:/app/playout
       - ./xmltv:/app/xmltv
       - ./lineup:/app/lineup
       - ./channels:/app/channels
       - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated
-      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated
+      # Every secondary channel's bumps/generated and derived/ live under
+      # media/channels/<id>/. Mounting the whole tree rw means a new channel
+      # needs no compose edit.
+      - ${MEDIA_DIR:-./media}/channels:/app/media/channels
       # Saving a setting replans from here, and replanning renders the watermark
       # card into media/derived. Without this the media tree stays read-only and
       # every save reports "saved, but replanning failed: Read-only file system".
       # Follows MEDIA_DIR for the same reason as the scheduler's copy above.
       - ${MEDIA_DIR:-./media}/derived:/app/media/derived
-      - ${MEDIA_DIR:-./media}/channels/cartoon-network/derived:/app/media/channels/cartoon-network/derived
     healthcheck:
       # A TCP connect, not a page fetch. The page renders a full day's schedule and
       # the first request after a config change rebuilds it; polling that on a timer
@@ -151,42 +158,6 @@ services:
         - |
           import socket
           socket.create_connection(("127.0.0.1", 8099), timeout=5).close()
-      interval: 1m
-      timeout: 10s
-      retries: 3
-      start_period: 20s
-
-  web-cn:
-    build: .
-    container_name: nostalgia-web-cn
-    restart: unless-stopped
-    environment:
-      TZ: ${TZ:-Asia/Tokyo}
-      NOSTALGIA_CONTAINER_ROOT: /app
-    command: ["--root", "/app", "serve", "--channel", "cartoon-network", "--host", "0.0.0.0", "--port", "8100"]
-    ports:
-      - "${WEB_CN_PORT:-8100}:8100"
-    volumes:
-      - ./config:/app/config
-      - ${MEDIA_DIR:-./media}:/app/media:ro
-      - ./media/imports:/app/media/imports
-      - ./data:/app/data
-      - ./playout:/app/playout
-      - ./xmltv:/app/xmltv
-      - ./lineup:/app/lineup
-      - ./channels:/app/channels
-      - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated
-      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated
-      - ${MEDIA_DIR:-./media}/derived:/app/media/derived
-      - ${MEDIA_DIR:-./media}/channels/cartoon-network/derived:/app/media/channels/cartoon-network/derived
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - |
-          import socket
-          socket.create_connection(("127.0.0.1", 8100), timeout=5).close()
       interval: 1m
       timeout: 10s
       retries: 3
@@ -212,7 +183,11 @@ services:
       - ./xmltv:/app/xmltv:ro
       - ${MEDIA_DIR:-./media}:/app/media:ro
       - ${GENERATED_BUMP_DIR:-./media/bumps/generated}:/app/media/bumps/generated:ro
-      - ${MEDIA_DIR:-./media}/channels/cartoon-network/bumps/generated:/app/media/channels/cartoon-network/bumps/generated:ro
+      # Every secondary channel's bumps/generated and derived/ live under
+      # media/channels/<id>/. The media mount above is read-only, so this nested
+      # mount is what makes a new channel's rendered cards visible to the
+      # streamer without a compose edit.
+      - ${MEDIA_DIR:-./media}/channels:/app/media/channels:ro
       # HLS output. The one folder the streamer must *write*, so it is a named
       # volume rather than a bind mount: a bind mount to a folder that does not
       # yet exist is created root-owned and the channel then dies with

@@ -30,12 +30,33 @@ SCHEDULER_CONTAINER = "nostalgia-scheduler"
 
 #: Commands that operate on every enabled channel when ``--channel`` is omitted.
 #:
+#: Every per-channel command is here, so a project with two channels behaves the
+#: same as a project with one: ``nostalgia bumps`` renders cards for both, and
+#: ``nostalgia conform`` conforms both libraries. ``--channel <id>`` still picks
+#: one.
+#:
 #: ``health`` is deliberately not here: it is the scheduler container's liveness
 #: probe, and a secondary channel that has no media yet must not make the whole
 #: stack unhealthy (which would also stop the streamer from starting, since it
 #: waits on the scheduler's health). Probe a secondary channel explicitly with
 #: ``--channel <id>``.
-ALL_CHANNEL_COMMANDS = frozenset({"scan", "emit", "doctor"})
+ALL_CHANNEL_COMMANDS = frozenset(
+    {
+        "scan",
+        "emit",
+        "doctor",
+        "bumps",
+        "conform",
+        "lines",
+        "music",
+        "tag",
+        "import",
+        "review",
+        "autotag",
+        "watermark",
+        "shows",
+    }
+)
 
 
 def _select_channels(
@@ -141,7 +162,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--channel",
         default=None,
-        help="channel id from config/channels.yaml (default: all for scan/emit/doctor/health, else the root channel)",
+        help="channel id from config/channels.yaml (default: every enabled channel, except health which probes the root channel)",
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -637,9 +658,9 @@ def _cmd_music(args, config, paths: Paths) -> int:
     from .conform import find_tools
     from .music import harvest, load_bump_beds, load_library, music_roots
 
-    media_root = paths.media()
+    media_root = paths.channel_media_root
     roots = music_roots(media_root)
-    harvest_dir = media_root / "derived" / "music" / "harvested"
+    harvest_dir = paths.derived_root / "music" / "harvested"
     ffmpeg, ffprobe = find_tools(config.channel.ffmpeg_path)
 
     if args.music_command == "list":
@@ -831,7 +852,7 @@ def _run_build(args, config, paths: Paths, *, emit: bool, show: bool, quiet: boo
                 config,
                 catalog,
                 config_dir=paths.config_dir,
-                media_root=paths.media_root,
+                media_root=paths.channel_media_root,
                 generated_dir=paths.generated_bumps_root,
             )
             if show
@@ -1074,7 +1095,7 @@ def _cmd_bumps(args, config, paths: Paths) -> int:
             config,
             catalog,
             config_dir=paths.config_dir,
-            media_root=paths.media_root,
+            media_root=paths.channel_media_root,
             generated_dir=paths.generated_bumps_root,
         )
         try:
@@ -1169,7 +1190,7 @@ def _cmd_watermark(args, config, paths: Paths) -> int:
             print("no episodes catalogued; run 'nostalgia scan' first", file=sys.stderr)
             return 1
         items = [(episode.key, Path(episode.path)) for episode in episodes]
-        out_dir = paths.media("derived", "watermark")
+        out_dir = paths.watermark_root
         report = composite_library(
             items,
             look=look,
@@ -1490,7 +1511,7 @@ ALERT_LEAD_MS = 5 * 60_000
 
 
 def _alerts_state(paths: Paths) -> dict:
-    path = paths.data_dir / "alerts.json"
+    path = paths.alerts_state
     if not path.is_file():
         return {}
     try:
@@ -1500,7 +1521,7 @@ def _alerts_state(paths: Paths) -> dict:
 
 
 def _write_alerts_state(paths: Paths, state: dict) -> None:
-    path = paths.data_dir / "alerts.json"
+    path = paths.alerts_state
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
@@ -1594,7 +1615,8 @@ def _render_alert(alert, config, paths: Paths, settings) -> Path:
 
     # Under media/, because the streamer only mounts that tree. A card in data/
     # is written by the scheduler and then invisible to the process that plays it.
-    folder = paths.media("derived", "alerts")
+    # Project-wide: every channel splices the same rendered bulletin.
+    folder = paths.alerts_root
     folder.mkdir(parents=True, exist_ok=True)
     stamp = f"{alert.kind}-{alert.issued_ms}"
     card = eas.render_card(
@@ -1627,6 +1649,9 @@ def _render_alert(alert, config, paths: Paths, settings) -> Path:
         target=folder / f"{stamp}.mp4",
         width=config.encoding.width,
         height=config.encoding.height,
+        crawl=alert.crawl,
+        crawl_font=latin,
+        crawl_stop_seconds=settings.duration_seconds - 18.0,
     )
 
 
@@ -1637,10 +1662,12 @@ def _voice_clips(alert, voice_dir: Path) -> list[Path]:
     there is no TTS call at runtime and nothing to fail at 3 a.m. Missing clips
     are skipped rather than fatal: a silent alert is still an alert.
 
-    The sentence templates were rendered from their literal text, braces and
-    all, so ``tmpl_weather_warning`` says "has issued a event for place" -- Tom
-    reads ``{event}`` and ``{place}`` as words. The template is therefore only
-    the lead-in; the event and the place are separate clips appended after it.
+    The templates are lead-ins that stop before the variable parts, so the
+    sentence is assembled rather than substituted: "has issued a" + event +
+    "for" + place. An earlier revision rendered the templates from their literal
+    text, braces and all, which made Tom read ``{event}`` and ``{place}`` as
+    words -- hence the lead-ins now end cleanly and the connectors are their own
+    clips.
     """
     if not voice_dir.is_dir():
         return []
@@ -1649,23 +1676,29 @@ def _voice_clips(alert, voice_dir: Path) -> list[Path]:
         path = voice_dir / f"{name}.wav"
         return path if path.is_file() else None
 
+    place = clip(f"pref_{_prefecture_slug(alert.area_en)}")
     wanted: list[Path | None] = []
     if alert.kind == "weather":
         slug = alert.headline.lower().replace(" ", "_")
         wanted = [
             clip("tmpl_weather_warning"),
             clip(f"event_{slug}"),
-            clip(f"pref_{_prefecture_slug(alert.area_en)}"),
+            clip("word_for"),
+            place,
         ]
     elif alert.kind == "earthquake":
+        # "Earthquake report. Epicenter," + place. There are no magnitude
+        # number clips, so the sentence stops there rather than trailing off
+        # after the word "magnitude".
         wanted = [
             clip("tmpl_quake_report"),
-            clip(f"pref_{_prefecture_slug(alert.area_en)}"),
+            place,
         ]
     elif alert.kind == "tsunami":
         wanted = [
             clip("tmpl_tsunami_forecast"),
-            clip(f"pref_{_prefecture_slug(alert.area_en)}"),
+            clip("word_for"),
+            place,
         ]
     return [path for path in wanted if path is not None]
 

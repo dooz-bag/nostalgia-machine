@@ -7,6 +7,60 @@
 # `id` is what `nostalgia --channel <id>` and the web UI use. `config` is relative
 # to this file's directory. `enabled: false` keeps a channel's files on disk but
 # skips it in scan/emit/doctor/health and drops it from lineup.json.
+#
+# `defaults` is the shared layer: every channel inherits these values, and a
+# channel's own file wins wherever it says something. One place to change the
+# era window, the encoding or the grid quantum for the whole project.
+defaults:
+  channel:
+    grid:
+      quantum_minutes: 15
+      timezone: "Asia/Tokyo"
+    horizon_days: 3
+    test_card: ntsc
+
+  encoding:
+    width: 1280
+    height: 720
+    bitrate_kbps: 2500
+    audio_bitrate_kbps: 160
+    accel: null
+
+  ads:
+    cooldown_hours: 2
+    era_from: 1998
+    era_to: 2010
+    era_drift_years: 10
+    pod_tolerance_ms: 250
+    trim_slop_ms: 1500
+    pod_targets:
+      - seconds: 30
+        count: 1
+      - seconds: 60
+        count: 1
+      - seconds: 90
+        count: 1
+    merge_breaks: true
+    dip_ms: 100
+    merge_max_minutes: 8
+    extras_enabled: false
+    extras_chance: 0.15
+    extras_cooldown_hours: 24
+
+  bumps:
+    era_from: 1998
+    era_to: 2010
+    era_drift_years: 10
+    cooldown_hours: 6
+    min_score: 6.0
+    generated:
+      enabled: true
+      cache_dir: "bumps/generated"
+      music_from_bumps: true
+      # The look to render when the channel has no on_air_date. A nostalgia
+      # channel must not default to "this year".
+      era_year: 2003
+
 channels:
   - id: adult-swim
     config: "."

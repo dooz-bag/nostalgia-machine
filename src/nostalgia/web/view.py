@@ -117,7 +117,11 @@ def plan_for_day(config: RootConfig, catalog: Catalog, paths: Paths, day: date) 
         return cached
 
     context = PlanContext.load(
-        config, catalog, config_dir=paths.config_dir, media_root=paths.media_root
+        config,
+        catalog,
+        config_dir=paths.config_dir,
+        media_root=paths.channel_media_root,
+        generated_dir=paths.generated_bumps_root,
     )
     try:
         plan = build_plan(

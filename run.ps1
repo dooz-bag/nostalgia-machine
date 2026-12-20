@@ -20,7 +20,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('setup', 'scan', 'emit', 'plan', 'doctor', 'bumps', 'import', 'web', 'web-cn', 'stream', 'serve-ersatztv')]
+    [ValidateSet('setup', 'scan', 'emit', 'plan', 'doctor', 'bumps', 'import', 'web', 'stream', 'serve-ersatztv')]
     [string]$Task = 'emit',
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -107,11 +107,6 @@ switch ($Task) {
     'web' {
         Ensure-Venv
         Invoke-Nostalgia (@('serve', '--port', '8099') + $Rest)
-        break
-    }
-    'web-cn' {
-        Ensure-Venv
-        Invoke-Nostalgia (@('serve', '--channel', 'cartoon-network', '--port', '8100') + $Rest)
         break
     }
     'stream' {

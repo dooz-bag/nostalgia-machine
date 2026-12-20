@@ -101,6 +101,26 @@ class Paths:
         return self.root / "lineup"
 
     @property
+    def project_data_dir(self) -> Path:
+        """Project-wide runtime state, shared by every channel."""
+        return self.root / "data"
+
+    @property
+    def project_derived_root(self) -> Path:
+        """Project-wide derived media (alerts), shared by every channel."""
+        return self.media_root / "derived"
+
+    @property
+    def alerts_state(self) -> Path:
+        """Pending/aired alert state. Project-wide: every channel airs the same bulletin."""
+        return self.project_data_dir / "alerts.json"
+
+    @property
+    def alerts_root(self) -> Path:
+        """Rendered alert clips. Project-wide, under the shared media tree."""
+        return self.project_derived_root / "alerts"
+
+    @property
     def catalog(self) -> Path:
         return self.data_dir / "catalog.sqlite"
 

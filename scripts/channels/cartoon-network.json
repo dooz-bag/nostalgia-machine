@@ -1,0 +1,300 @@
+{
+  "id": "cartoon-network",
+  "name": "Cartoon Network",
+  "logo": {
+    "path": "config/channels/cartoon-network/cn-logo.png",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8e/Cartoon_Network_logo_%282004-2010%29.svg/500px-Cartoon_Network_logo_%282004-2010%29.svg.png"
+  },
+  "bumps": {
+    "master": {
+      "id": "cartoonnetworkcity",
+      "era": 2004,
+      "era_to": 2007
+    },
+    "shows": [
+      {
+        "id": "cn-city-bumpers-ed-edd-n-eddy-2004-07",
+        "show": "ed-edd-n-eddy"
+      },
+      {
+        "id": "cn-city-bumpers-the-powerpuff-girls-2004-07",
+        "show": "the-powerpuff-girls"
+      },
+      {
+        "id": "cn-city-bumpers-courage-the-cowardly-dog-2004-07",
+        "show": "courage-the-cowardly-dog"
+      },
+      {
+        "id": "cn-city-bumpers-dexters-laboratory-2004-07",
+        "show": "dexters-laboratory"
+      },
+      {
+        "id": "cn-city-bumpers-codename-kids-next-door-2004-07",
+        "show": "codename-kids-next-door"
+      },
+      {
+        "id": "cn-city-bumpers-the-grim-adventures-of-billy-mandy-2004-07",
+        "show": "the-grim-adventures-of-billy-and-mandy"
+      },
+      {
+        "id": "cn-city-bumpers-teen-titans-2004-07",
+        "show": "teen-titans"
+      },
+      {
+        "id": "cn-city-bumpers-fosters-home-for-imaginary-friends-2004-07",
+        "show": "fosters-home-for-imaginary-friends"
+      },
+      {
+        "id": "cn-city-bumpers-camp-lazlo-2004-07",
+        "show": "camp-lazlo"
+      },
+      {
+        "id": "cn-city-bumpers-ben-10-2005-07",
+        "show": "ben-10"
+      },
+      {
+        "id": "cn-city-bumpers-hi-hi-puffy-amiyumi-2004-07",
+        "show": "hi-hi-puffy-amiyumi"
+      },
+      {
+        "id": "cn-city-bumpers-my-gym-partners-a-monkey-2005-07",
+        "show": "my-gym-partners-a-monkey"
+      },
+      {
+        "id": "cn-city-bumpers-the-life-and-times-of-juniper-lee-2004-07",
+        "show": "the-life-and-times-of-juniper-lee"
+      },
+      {
+        "id": "cn-city-bumpers-scooby-doo-2004-07",
+        "show": "scooby-doo"
+      },
+      {
+        "id": "cn-city-bumpers-tom-and-jerry-2004-07",
+        "show": "tom-and-jerry"
+      },
+      {
+        "id": "cn-city-bumpers-duck-dodgers-2004-07",
+        "show": "duck-dodgers"
+      },
+      {
+        "id": "cn-city-bumpers-justice-league-2004-07",
+        "show": "justice-league"
+      }
+    ],
+    "themed": [
+      "cn-city-bumpers-miscellaneous-2004-07",
+      "cn-city-bumpers-christmas-themed-2004-07",
+      "cn-city-bumpers-halloween-themed-2004-07",
+      "cn-city-bumpers-summer-themed-2004-07",
+      "cn-city-bumpers-easter-themed-2004-07"
+    ],
+    "compilations": [
+      {
+        "id": "cartoon-network-2003-powerhouse-bumpers",
+        "era": 2003
+      },
+      {
+        "id": "cartoon-network-powerhouse-1998-2004-next-bumpers-collection.",
+        "era": 2002
+      },
+      {
+        "id": "cartoon-network-new-millennium-bumpers-powerhouse-era-super-compilation",
+        "era": 2000
+      },
+      {
+        "id": "cartoon-network-yes-2006-2007-now-then-bumpers-collection.-bonus-next-bumpers",
+        "era": 2006
+      },
+      {
+        "id": "cartoon-network-yes-ultimate-bumper-compilation-red-background-reupload",
+        "era": 2006
+      },
+      {
+        "id": "CNNoodsClips20082010",
+        "era": 2008
+      },
+      {
+        "id": "compilaciondenoodsdecartoonnetworkamericanodel2008al2010",
+        "era": 2008
+      },
+      {
+        "id": "rare_cn_noodsbumpers_2010",
+        "era": 2010
+      },
+      {
+        "id": "short-rare-cn-nood-next-bump-compilation",
+        "era": 2008
+      },
+      {
+        "id": "cartoon-network-promos-bumpers-from-november-17th-18th-1998",
+        "era": 1998
+      },
+      {
+        "id": "cartoon-network-bumpers-from-december-27th-1999",
+        "era": 1999
+      },
+      {
+        "id": "cartoon-network-promos-bumpers-from-july-12th-2000",
+        "era": 2000
+      },
+      {
+        "id": "cartoon-network-promos-bumpers-from-november-15th-2001",
+        "era": 2001
+      }
+    ]
+  },
+  "breaks": [
+    {
+      "id": "cartoon-network-commercials-october-31-1998",
+      "year": 1998
+    },
+    {
+      "id": "1999-summer-banana-splits-tape-a.-converted",
+      "year": 1999
+    },
+    {
+      "id": "2000-cartoon-network-promo-break-26",
+      "year": 2000
+    },
+    {
+      "id": "2000-cartoon-network-promo-break-54",
+      "year": 2000
+    },
+    {
+      "id": "2000-cartoon-network-promo-break-61",
+      "year": 2000
+    },
+    {
+      "id": "2000-cartoon-network-promo-break-66",
+      "year": 2000
+    },
+    {
+      "id": "capture-a-2398",
+      "year": 2001
+    },
+    {
+      "id": "capture-a-2430",
+      "year": 2001
+    },
+    {
+      "id": "capture-a-2433",
+      "year": 2001
+    },
+    {
+      "id": "cartoon-network-promos-bumpers-from-april-21st-2002",
+      "year": 2002
+    },
+    {
+      "id": "cartoon-network-promos-bumpers-from-january-1st-2002",
+      "year": 2002
+    },
+    {
+      "id": "cartoon-network-promos-bumpers-from-october-3rd-2002",
+      "year": 2002
+    },
+    {
+      "id": "cartoon-network-promos-bumpers-from-september-25th-2002",
+      "year": 2002
+    },
+    {
+      "id": "cartoon-network-promos-bumpers-from-january-12th-2003",
+      "year": 2003
+    },
+    {
+      "id": "kids-wb-and-cartoon-network-november-2003",
+      "year": 2003
+    },
+    {
+      "id": "commercials-2004-01-cartoon-network",
+      "year": 2004
+    },
+    {
+      "id": "cn-february-march-2004",
+      "year": 2004
+    },
+    {
+      "id": "cartoon-network-commercial-break-february-4-2005-2",
+      "year": 2005
+    },
+    {
+      "id": "cartoon-network-commercial-break-march-6th-2005",
+      "year": 2005
+    },
+    {
+      "id": "cn-commercial-breaks-september-16th-23rd-2005",
+      "year": 2005
+    },
+    {
+      "id": "cartoon-network-and-nickelodeon-commercial-breaks-december-11-13-2005",
+      "year": 2005
+    },
+    {
+      "id": "cartoon-network-commercial-breaks-2-3-2006",
+      "year": 2006
+    },
+    {
+      "id": "cartoon-network-commercial-breaks-august-7-2006",
+      "year": 2006
+    },
+    {
+      "id": "cartoon-network-ad-break-march-25th-2006-part-1",
+      "year": 2006
+    },
+    {
+      "id": "cartoon-network-promos-commercials-and-bumpers-from-february-4-2006",
+      "year": 2006
+    },
+    {
+      "id": "cn-commercial-break-june-23rd-2007",
+      "year": 2007
+    },
+    {
+      "id": "cn-commercial-break-may-28th-2007",
+      "year": 2007
+    },
+    {
+      "id": "cartoon-network-commercial-break-november-3rd-2007-480p",
+      "year": 2007
+    },
+    {
+      "id": "cartoon-network-pokemon-commercial-breaks-2007",
+      "year": 2007
+    },
+    {
+      "id": "july-6th-2007-cartoon-network-promos-commercials-time-stamps-in-description",
+      "year": 2007
+    },
+    {
+      "id": "cartoon-network-movie-madness-commercials-breaks-march-2008",
+      "year": 2008
+    },
+    {
+      "id": "cartoon-network-commercial-breaks-8-18-2008",
+      "year": 2008
+    },
+    {
+      "id": "xiao-ying-video-1698149067999",
+      "year": 2008
+    },
+    {
+      "id": "november-10-2009-cartoon-network-commercials",
+      "year": 2009
+    },
+    {
+      "id": "0-1500-cartoon-network-commercials-february-16-2009-pikachusidents-day-marathon",
+      "year": 2009
+    },
+    {
+      "id": "cartoon-network-commercials-march-26-2010",
+      "year": 2010
+    },
+    {
+      "id": "cartoon-network-commercial-breaks-march-17-18-2010",
+      "year": 2010
+    },
+    {
+      "id": "cartoon-network-partial-commercial-breaks-june-10-2010",
+      "year": 2010
+    }
+  ]
+}
