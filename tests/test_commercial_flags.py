@@ -371,3 +371,73 @@ def test_episodes_aired_between_ignores_a_half_aired_split_episode(
     )
 
     assert catalog.episodes_aired_between(0, 2_500) == {"show:s01e001"}
+
+
+def _timed_slot(day: date, slot: int, kind: str, asset: str, start_ms: int, end_ms: int):
+    return SimpleNamespace(
+        item_id=f"{day:%Y%m%d}-{slot:04d}-{kind}{start_ms:07d}-{asset.split(':')[-1]}",
+        asset_key=asset,
+        kind=kind,
+        start_ms=start_ms,
+        end_ms=end_ms,
+        slot_index=slot,
+    )
+
+
+def test_record_day_airings_replaces_elapsed_spots_instead_of_stacking(
+    catalog: Catalog,
+) -> None:
+    """A rebuild replaces the elapsed spots; it must not add another day's worth.
+
+    Item ids carry a millisecond offset, so a rebuild that shifts a pod by a few
+    ms inserted a second copy of every elapsed ad next to the first. One night of
+    rebuilds left ~36,000 rows for a single day, and ``last_aired`` (MAX over the
+    day) put almost the whole pool on cooldown -- which is when the same handful
+    of spots started repeating all evening.
+    """
+    day = date(2004, 6, 1)
+    episode = _timed_slot(day, 0, "episode", "show:s01e001", 0, 1_000)
+    first = [
+        episode,
+        _timed_slot(day, 1, "ad", "ad:old1.mp4", 1_000, 2_000),
+        _timed_slot(day, 1, "ad", "ad:old2.mp4", 2_000, 3_000),
+    ]
+    catalog.record_day_airings(day, first)
+
+    rebuilt = [
+        episode,
+        _timed_slot(day, 1, "ad", "ad:new1.mp4", 1_001, 2_002),
+        _timed_slot(day, 1, "ad", "ad:new2.mp4", 2_002, 3_004),
+    ]
+    catalog.record_day_airings(day, rebuilt, elapsed_before_ms=4_000)
+
+    rows = catalog.connect().execute(
+        "SELECT kind, asset_key FROM airings WHERE day = ? ORDER BY kind, asset_key",
+        (day.isoformat(),),
+    ).fetchall()
+    assert [(row["kind"], row["asset_key"]) for row in rows] == [
+        ("ad", "ad:new1.mp4"),
+        ("ad", "ad:new2.mp4"),
+        ("episode", "show:s01e001"),
+    ]
+
+
+def test_record_day_airings_keeps_old_episode_rows(catalog: Catalog) -> None:
+    """Episodes stay append-only: their history is the rotation walk's anchor."""
+    day = date(2004, 6, 1)
+    catalog.record_day_airings(
+        day, [_timed_slot(day, 0, "episode", "show:s01e001", 0, 1_000)]
+    )
+    catalog.record_day_airings(
+        day,
+        [_timed_slot(day, 0, "episode", "show:s01e002", 0, 1_000)],
+        elapsed_before_ms=2_000,
+    )
+    keys = {
+        row["asset_key"]
+        for row in catalog.connect().execute(
+            "SELECT asset_key FROM airings WHERE day = ? AND kind = 'episode'",
+            (day.isoformat(),),
+        )
+    }
+    assert keys == {"show:s01e001", "show:s01e002"}

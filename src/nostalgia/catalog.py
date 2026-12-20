@@ -1334,6 +1334,12 @@ class Catalog:
         then planned from that stale walk position and replayed an episode the
         channel had aired a few hours earlier -- the repeat that looks like the
         scheduler ignoring its own no-repeat guarantee.
+
+        Episodes keep that append-only rule. Spots and bumps do not: a rebuild
+        replaces their elapsed rows with its own, because rebuilding *is* how a
+        corrected schedule is recorded and letting every rebuild add another copy
+        inflated the day to tens of thousands of rows, which poisoned
+        ``last_aired`` and the commercial cooldowns.
         """
         day_text = day.isoformat() if hasattr(day, "isoformat") else str(day)
         rows = [
@@ -1366,6 +1372,21 @@ class Catalog:
                 # The part that has finished is history and is not touched.
                 connection.execute(
                     "DELETE FROM airings WHERE day = ? AND end_ms > ?",
+                    (day_text, elapsed_before_ms),
+                )
+                # Spots and bumps are the exception: for them the latest plan *is*
+                # the record of what aired, so the elapsed rows are replaced rather
+                # than accumulated. Every rebuild used to insert its own copy of
+                # the elapsed ads -- item ids carry a millisecond offset, so they
+                # never collided -- and one night of rebuilds left ~36,000 rows for
+                # a single day. ``last_aired`` takes MAX(start_ms), so those phantom
+                # copies put nearly the whole pool on cooldown, the planner fell
+                # back to its relaxed picker, and the same few spots repeated all
+                # evening. Episodes stay append-only so the rotation walk can never
+                # move backwards.
+                connection.execute(
+                    "DELETE FROM airings WHERE day = ? AND kind != 'episode' "
+                    "AND end_ms <= ?",
                     (day_text, elapsed_before_ms),
                 )
             if elapsed:

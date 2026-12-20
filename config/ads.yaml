@@ -1,7 +1,11 @@
 # Commercials: pool behaviour and pod targets.
 ads:
   # A commercial cannot air again within this window.
-  cooldown_hours: 2
+  #
+  # Was 2h, which let one spot air up to a dozen times a day while a thousand
+  # others sat unused. 12h caps any spot at two plays a day and spreads a day's
+  # ~600 breaks across ~500 different commercials.
+  cooldown_hours: 12
 
   # The channel's hard era window. A spot outside it never airs, even when the
   # drift below would otherwise reach it. The archive spans 1998-2010.
