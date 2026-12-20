@@ -21,21 +21,21 @@ programming:
   mode: lineup
   lineup:
   - show_id: king-of-the-hill
-    order: sequential
+    order: by_season
     start_season: 1
     start_episode: 1
-    start_date: '2026-11-02'
+    start_date: '2026-12-05'
   - show_id: aqua-teen-hunger-force
     order: random
   - show_id: futurama
-    order: sequential
+    order: by_season
     start_season: 2
     start_episode: 1
-    start_date: '2026-11-02'
+    start_date: '2026-12-05'
   - show_id: home-movies
     order: random
   - show_id: space-ghost-coast-to-coast
-    order: random
+    order: by_season
   - show_id: the-venture-bros
     order: sequential
     start_season: 2
