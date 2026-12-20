@@ -31,8 +31,14 @@ jobs:
       # ffmpeg is only needed by the tests that shell out to it; the rest read
       # durations from .json sidecars. Installing it keeps the suite honest
       # rather than skipping those cases.
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # The two font packages match the Dockerfile: the alert tests render
+      # crawl cards with Liberation Mono and IPAex Gothic, and without them
+      # the render fails on the runner even though the image ships both.
+      - name: Install ffmpeg and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg fonts-liberation fonts-ipaexfont-gothic
 
       # `[web]` is not optional here. The web tests use
       # `pytest.importorskip("fastapi.testclient")`, so without it they skip
