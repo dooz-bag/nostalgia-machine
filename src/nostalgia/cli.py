@@ -1448,6 +1448,7 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
             now_ms=now_ms,
             max_age_minutes=settings.max_age_minutes,
             min_gap_minutes=settings.min_gap_minutes,
+            headline_cooldown_minutes=settings.headline_cooldown_minutes,
             already_aired=aired,
         )
 

@@ -654,3 +654,57 @@ def test_render_video_omits_the_filter_without_a_crawl(tmp_path: Path, monkeypat
     )
 
     assert "-vf" not in seen[0]
+
+
+def _area_alert(
+    issued_ms: int, headline: str, area_en: str, area_ja: str, area_code: str
+) -> alerts.Alert:
+    return alerts.Alert(
+        kind="weather", issued_ms=issued_ms, headline=headline,
+        headline_ja="強風注意報", area_ja=area_ja, area_en=area_en,
+        detail="", crawl="", event_code="SWW", area_code=area_code,
+    )
+
+
+def test_select_does_not_repeat_a_headline_for_another_area():
+    """Chiba's Strong Wind Advisory then Tokyo's is one bulletin to a viewer."""
+    now = 1_000_000_000_000
+    chiba = _area_alert(now - 11 * 60_000, "Strong Wind Advisory", "Chiba", "千葉県", "120030")
+    tokyo = _area_alert(now - 60_000, "Strong Wind Advisory", "Tokyo", "東京都", "130030")
+    chosen = alerts.select(
+        [chiba, tokyo], now_ms=now, min_gap_minutes=10,
+        headline_cooldown_minutes=60, already_aired=[chiba.key()],
+    )
+    assert chosen == []
+
+
+def test_select_collapses_same_headline_across_areas_in_one_batch():
+    now = 1_000_000_000_000
+    chiba = _area_alert(now - 35 * 60_000, "Strong Wind Advisory", "Chiba", "千葉県", "120030")
+    tokyo = _area_alert(now - 15 * 60_000, "Strong Wind Advisory", "Tokyo", "東京都", "130030")
+    chosen = alerts.select(
+        [chiba, tokyo], now_ms=now, min_gap_minutes=10, headline_cooldown_minutes=60,
+    )
+    assert chosen == [chiba]
+
+
+def test_select_allows_a_headline_again_after_the_cooldown():
+    now = 1_000_000_000_000
+    earlier = _area_alert(now - 70 * 60_000, "Strong Wind Advisory", "Chiba", "千葉県", "120030")
+    later = _area_alert(now - 60_000, "Strong Wind Advisory", "Tokyo", "東京都", "130030")
+    chosen = alerts.select(
+        [earlier, later], now_ms=now, min_gap_minutes=10,
+        headline_cooldown_minutes=60, already_aired=[earlier.key()],
+    )
+    assert chosen == [later]
+
+
+def test_select_still_airs_an_escalation_within_the_cooldown():
+    now = 1_000_000_000_000
+    advisory = _area_alert(now - 20 * 60_000, "Strong Wind Advisory", "Chiba", "千葉県", "120030")
+    warning = _area_alert(now - 5 * 60_000, "Storm Warning", "Chiba", "千葉県", "120030")
+    chosen = alerts.select(
+        [advisory, warning], now_ms=now, min_gap_minutes=10,
+        headline_cooldown_minutes=60, already_aired=[advisory.key()],
+    )
+    assert [alert.headline for alert in chosen] == ["Storm Warning"]

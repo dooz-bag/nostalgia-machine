@@ -410,6 +410,7 @@ def select(
     now_ms: int,
     max_age_minutes: int = 180,
     min_gap_minutes: int = 10,
+    headline_cooldown_minutes: int = 0,
     already_aired: Iterable[str] = (),
 ) -> list[Alert]:
     """The alerts worth airing now.
@@ -417,19 +418,52 @@ def select(
     *max_age_minutes* stops a stale bulletin from interrupting the channel hours
     after the fact. *min_gap_minutes* is the cooldown: a severe night can produce
     several warnings in sequence and the channel must not stutter.
+
+    *headline_cooldown_minutes* stops the same advisory being read twice for
+    different areas. JMA re-issues an active warning every ten minutes and lists
+    each watched prefecture separately, so "Strong Wind Advisory" for Chiba and
+    "Strong Wind Advisory" for Tokyo arrive minutes apart and are, to a viewer,
+    the same bulletin. Within this window one headline airs once -- the next
+    escalation has a different headline, so it still goes out.
     """
     aired = set(already_aired)
     horizon = now_ms - max_age_minutes * 60_000
     gap = min_gap_minutes * 60_000
+    headline_gap = headline_cooldown_minutes * 60_000
+    recent_headline: dict[tuple[str, str], int] = {}
+    if headline_gap > 0:
+        # The aired keys are "kind:issued_ms:area_code:headline", so the last
+        # bulletin time for each (kind, headline) is recoverable from the log.
+        for key in aired:
+            parts = key.split(":", 3)
+            if len(parts) != 4:
+                continue
+            kind, issued, _area, headline = parts
+            try:
+                issued_ms = int(issued)
+            except ValueError:
+                continue
+            ident = (kind, headline)
+            if issued_ms > recent_headline.get(ident, -1):
+                recent_headline[ident] = issued_ms
     chosen: list[Alert] = []
     for alert in alerts:
         if alert.key() in aired:
             continue
         if alert.issued_ms < horizon:
             continue
+        if headline_gap > 0:
+            ident = (alert.kind, alert.headline)
+            last = recent_headline.get(ident)
+            if last is not None and alert.issued_ms - last < headline_gap:
+                continue
         if chosen and alert.issued_ms - chosen[-1].issued_ms < gap:
             continue
         chosen.append(alert)
+        if headline_gap > 0:
+            ident = (alert.kind, alert.headline)
+            if alert.issued_ms > recent_headline.get(ident, -1):
+                recent_headline[ident] = alert.issued_ms
     return chosen
 
 

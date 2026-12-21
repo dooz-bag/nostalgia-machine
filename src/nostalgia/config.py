@@ -665,6 +665,15 @@ class AlertsConfig(_Model):
     the same hour.
     """
 
+    headline_cooldown_minutes: int = Field(default=60, ge=0, le=1440)
+    """Don't read the same headline twice within this window, whoever it is for.
+
+    JMA re-issues an active warning every ten minutes and lists each watched
+    prefecture separately, so "Strong Wind Advisory" for Chiba and "Strong Wind
+    Advisory" for Tokyo arrive minutes apart and are the same bulletin to a
+    viewer. An escalation has a different headline and still airs.
+    """
+
     max_age_minutes: int = Field(default=180, ge=5, le=1440)
     """Ignore bulletins older than this, so a stale one cannot interrupt."""
 

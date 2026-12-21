@@ -31,6 +31,12 @@ alerts:
   # against real history, four alerts once landed in the same hour.
   min_gap_minutes: 10
 
+  # The same headline is not read twice within this window, whoever it is for.
+  # JMA re-issues an active warning every ten minutes and lists each watched
+  # prefecture separately, so "Strong Wind Advisory" for Chiba and for Tokyo
+  # arrived minutes apart. An escalation is a different headline and still airs.
+  headline_cooldown_minutes: 60
+
   # Ignore bulletins older than this, so a stale one cannot interrupt the channel
   # hours after the fact.
   max_age_minutes: 180
