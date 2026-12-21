@@ -311,9 +311,15 @@ programming:
     - aqua-teen-hunger-force:s02e003            # exact episode, verbatim
 ```
 
-`by_season` weighs **seasons** equally rather than episodes, so a show with one long
-season can't hog its own airtime. Picking uniformly over episodes is what lets that
-happen, and it's the first thing viewers notice.
+`random` walks a fixed shuffled ordering of the show's whole library -- one episode
+per turn, every episode once per pass, jumping across seasons. It gives every
+episode the same airtime per lap, which is what "an even view of all episodes"
+means.
+
+`by_season` weighs **seasons** equally rather than episodes, so episodes of a short
+season come round more often than episodes of a long one, and the tail of a long
+season can be left unplayed for a whole extra lap. `sequential` plays the library in
+broadcast order.
 
 `start_season` without `start_episode` begins at the first available episode of that
 season. These start fields affect only `sequential`; Random ignores them. Sequential

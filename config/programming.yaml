@@ -8,8 +8,13 @@
 #   shuffle   a continuous stream drawn from the whole collection
 #
 # `order` per show is how that show's episodes are chosen:
-#   random      any episode
-#   by_season   pick a season first, then an episode inside it
+#   random      a fixed shuffled order over the whole library, walked one
+#               episode per turn -- every episode airs once per pass, jumping
+#               across seasons at random. The even choice: each episode gets
+#               the same airtime per lap.
+#   by_season   gives every season the same number of turns, so short seasons
+#               repeat sooner and long seasons leave episodes unplayed --
+#               prefer random for even coverage of all episodes.
 #   sequential  in order, wrapping -- watch the show progress
 #
 # `weight` per show is how many turns it takes in the cycle, and so how often it
@@ -21,21 +26,15 @@ programming:
   mode: lineup
   lineup:
   - show_id: king-of-the-hill
-    order: by_season
-    start_season: 1
-    start_episode: 1
-    start_date: '2026-12-05'
+    order: random
   - show_id: aqua-teen-hunger-force
     order: random
   - show_id: futurama
-    order: by_season
-    start_season: 2
-    start_episode: 1
-    start_date: '2026-12-05'
+    order: random
   - show_id: home-movies
     order: random
   - show_id: space-ghost-coast-to-coast
-    order: by_season
+    order: random
   - show_id: the-venture-bros
     order: sequential
     start_season: 2
@@ -50,4 +49,4 @@ programming:
   - sealab-2021
   - space-ghost-coast-to-coast
   - the-venture-bros
-  shuffle_order: by_season
+  shuffle_order: random
