@@ -857,3 +857,90 @@ def test_exclusion_is_bounded_by_the_library(config, catalog):
         exclude_episodes=everything,
     )
     assert len(report.slots) == 6
+
+
+# -- rebuilds must not drag the rotation forward ----------------------------
+
+
+def test_rebuild_hands_out_the_same_episodes_as_the_original_plan(
+    config, catalog
+):
+    """A mid-day rebuild must not advance the show's walk past what aired.
+
+    The rebuild replays the elapsed part of the day from the same walk. When the
+    rebuild treated those elapsed slots as "already aired, step past", every
+    later slot skipped one more episode -- so each 6-hour plan tick pushed the
+    rotation forward by however many slots had already aired, and shows came
+    round far sooner than their libraries warranted.
+    """
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[{"show_id": "futurama", "order": "sequential"}],
+    )
+    # The fixture's futurama has six episodes: keep the day shorter than the
+    # library so the natural walk does not wrap back onto an aired episode.
+    base = programming.build_lineup(
+        root, catalog.episodes(), slots_per_day=5, day=DAY
+    )
+    aired = {slot.episode.key for slot in base.slots[:2]}
+
+    rebuilt = programming.build_lineup(
+        root,
+        catalog.episodes(),
+        slots_per_day=5,
+        day=DAY,
+        exclude_episodes=aired,
+        elapsed_by_show={"futurama": 2},
+    )
+    assert [slot.episode.key for slot in rebuilt.slots] == [
+        slot.episode.key for slot in base.slots
+    ]
+
+
+def test_only_upcoming_slots_skip_an_excluded_episode(config, catalog):
+    """Order changed mid-day: elapsed slots stay put, future ones still skip."""
+    root = _config(
+        config,
+        mode="lineup",
+        lineup=[{"show_id": "futurama", "order": "sequential"}],
+    )
+    base = programming.build_lineup(
+        root, catalog.episodes(), slots_per_day=6, day=DAY
+    )
+    keys = [slot.episode.key for slot in base.slots]
+
+    rebuilt = programming.build_lineup(
+        root,
+        catalog.episodes(),
+        slots_per_day=6,
+        day=DAY,
+        exclude_episodes={keys[2]},
+        elapsed_by_show={"futurama": 2},
+    )
+    assert [slot.episode.key for slot in rebuilt.slots[:2]] == keys[:2]
+    assert keys[2] not in [slot.episode.key for slot in rebuilt.slots[2:]]
+
+
+def test_shuffle_rebuild_hands_out_the_same_episodes(config, catalog):
+    root = _config(
+        config,
+        mode="shuffle",
+        shuffle_shows=["futurama"],
+        shuffle_order="sequential",
+    )
+    base = programming.build_shuffle(
+        root, catalog.episodes(), slots_per_day=6, day=DAY
+    )
+    aired = {slot.episode.key for slot in base.slots[:3]}
+    rebuilt = programming.build_shuffle(
+        root,
+        catalog.episodes(),
+        slots_per_day=6,
+        day=DAY,
+        exclude_episodes=aired,
+        elapsed_by_show={"futurama": 3},
+    )
+    assert [slot.episode.key for slot in rebuilt.slots] == [
+        slot.episode.key for slot in base.slots
+    ]

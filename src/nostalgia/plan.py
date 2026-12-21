@@ -287,6 +287,7 @@ def build_plan(
     skips: Mapping[int, "Skip"] | None = None,
     last_episodes: Mapping[str, str] | None = None,
     exclude_episodes: Collection[str] | None = None,
+    elapsed_by_show: Mapping[str, int] | None = None,
 ) -> Plan:
     """Build one day's timeline.
 
@@ -295,7 +296,9 @@ def build_plan(
     than a player command.
 
     ``exclude_episodes`` are keys the broadcast day has already aired, so a
-    rebuilt plan does not replay them.
+    rebuilt plan does not replay them. ``elapsed_by_show`` counts each show's
+    slots that fall in the already-elapsed part of the day, so only upcoming
+    slots skip excluded episodes (see ``programming.build_lineup``).
     """
     root = context.root
     channel = root.channel
@@ -321,6 +324,7 @@ def build_plan(
                 day=day,
                 last_episodes=last_episodes,
                 exclude_episodes=exclude_episodes,
+                elapsed_by_show=elapsed_by_show,
             )
         except programming.ProgrammingError as exc:
             raise PlanError(f"{day}: {exc}") from exc

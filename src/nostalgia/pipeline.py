@@ -744,6 +744,16 @@ def build(
         already_aired = catalog.episodes_aired_between(
             day_start_ms, min(_now_ms(), day_end_ms)
         )
+        # How many of each show's slots fall in the already-elapsed part of today.
+        # The rebuild replays the past slots from the same walk, and only the
+        # *upcoming* slots may skip an excluded episode: counting the elapsed
+        # ones as skips too is what dragged the whole rotation forward on every
+        # 6-hour rebuild (Venture Bros came round every 3-4 days instead of 9).
+        elapsed_by_show: dict[str, int] = {}
+        for key in already_aired:
+            show_id, separator, _ = key.partition(":")
+            if separator:
+                elapsed_by_show[show_id] = elapsed_by_show.get(show_id, 0) + 1
         try:
             plan = build_plan(
                 day,
@@ -754,6 +764,7 @@ def build(
                 skips=pending,
                 last_episodes=last_episodes,
                 exclude_episodes=already_aired,
+                elapsed_by_show=elapsed_by_show,
             )
         except (PlanError, GridError) as exc:
             raise BuildError(f"{day}: {exc}") from exc
