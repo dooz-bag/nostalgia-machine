@@ -76,6 +76,46 @@ WARNING_NAMES = {
     14: ("雷注意報", "Thunderstorm Advisory"),
 }
 
+#: The safety instruction carried on the card's crawl, per hazard. The JMA feed
+#: gives codes and a one-line Japanese note -- it does not say what a viewer
+#: should do -- so the replay supplies the standard instruction for each hazard,
+#: the way a US EAS relay always ended with "seek shelter immediately". Unknown
+#: hazards fall back to the neutral line rather than going silent.
+SAFETY_ADVICE = {
+    "Heavy Rain Warning": "EVACUATE IF TOLD, STAY CLEAR OF RIVERS AND LOW GROUND",
+    "Flood Warning": "MOVE TO HIGHER GROUND",
+    "Storm Warning": "STAY INDOORS AND AWAY FROM WINDOWS",
+    "Snowstorm Warning": "AVOID TRAVEL, STAY INDOORS",
+    "Heavy Snow Warning": "AVOID TRAVEL IF POSSIBLE",
+    "High Wave Warning": "STAY AWAY FROM SHORELINES",
+    "Storm Surge Warning": "EVACUATE THE COAST IMMEDIATELY",
+    "Emergency Warning": "SEEK SHELTER AND SAVE YOUR LIFE",
+    "Strong Wind Advisory": "SECURE LOOSE OBJECTS",
+    "High Wave Advisory": "STAY AWAY FROM SHORELINES",
+    "Dense Fog Advisory": "DRIVE SLOWLY, USE HEADLIGHTS",
+    "Thunderstorm Advisory": "SEEK SHELTER INDOORS IMMEDIATELY",
+    "Avalanche Advisory": "AVOID SLOPES AND OUTDOOR TRAVEL",
+    "Dry Air Advisory": "BE CAREFUL WITH FIRE",
+    "Flood Advisory": "WATCH FOR FLOODING, AVOID LOW GROUND",
+    "Frost Advisory": "PROTECT PLANTS AND PIPES",
+    "Heavy Rain Advisory": "STAY CLEAR OF RIVERS AND DRAINAGE",
+    "High Temperature Advisory": "AVOID HEAT EXHAUSTION, STAY HYDRATED",
+    "Low Temperature Advisory": "DRESS WARM, PROTECT PIPES",
+    "Snow Accretion Advisory": "BEWARE OF DOWNED POWER LINES",
+    "Snowmelt Advisory": "WATCH FOR FLOODING",
+    "Storm Surge Advisory": "STAY AWAY FROM THE COAST",
+    "Earthquake Report": "DROP, COVER AND HOLD ON",
+    "Tsunami Forecast": "STAY CLEAR OF THE COAST",
+}
+
+DEFAULT_SAFETY_ADVICE = "TAKE PRECAUTIONS"
+
+
+def safety_advice(headline: str) -> str:
+    """The crawl line telling a viewer what to do about *headline*."""
+    return SAFETY_ADVICE.get(headline.strip(), DEFAULT_SAFETY_ADVICE)
+
+
 #: Prefecture names by JMA area-code prefix, for the card and the crawl.
 PREFECTURES = {
     "01": ("北海道", "Hokkaido"), "02": ("青森県", "Aomori"),
@@ -278,6 +318,7 @@ def decide_quakes(
                 crawl=(
                     f"EMERGENCY - {area_en.upper()} - EARTHQUAKE - "
                     f"MAGNITUDE {magnitude} - MAXIMUM INTENSITY {intensity} - "
+                    f"{safety_advice('Earthquake Report')} - "
                     f"EMERGENCY - {area_en.upper()} - "
                 ),
                 event_code="EQW",
@@ -311,7 +352,7 @@ def decide_tsunami(events: Iterable[dict]) -> list[Alert]:
                 detail=f"Magnitude {magnitude}. {kind_text}.",
                 crawl=(
                     f"EMERGENCY - TSUNAMI - SOURCE REGION {area_en.upper()} - "
-                    f"MAGNITUDE {magnitude} - STAY CLEAR OF THE COAST - "
+                    f"MAGNITUDE {magnitude} - {safety_advice('Tsunami Forecast')} - "
                     f"EMERGENCY - TSUNAMI - "
                 ),
                 event_code="TSW",
@@ -373,7 +414,7 @@ def decide_weather(
                         crawl=(
                             f"EMERGENCY - {area_en.upper()} - "
                             f"{headline_en.upper()} IN EFFECT - "
-                            f"TAKE PRECAUTIONS - "
+                            f"{safety_advice(headline_en)} - "
                             f"EMERGENCY - {area_en.upper()} - "
                         ),
                         event_code="SWW",

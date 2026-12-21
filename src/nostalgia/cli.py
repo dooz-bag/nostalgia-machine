@@ -1554,7 +1554,8 @@ def _synthetic_alert(kind: str, area: str) -> "object | None":
             area_en=area_en,
             detail="Magnitude 4.5. Maximum intensity 4.",
             crawl=f"EMERGENCY - {area_en.upper()} - EARTHQUAKE - MAGNITUDE 4.5 - "
-                  f"MAXIMUM INTENSITY 4 - EMERGENCY - {area_en.upper()} - ",
+                  f"MAXIMUM INTENSITY 4 - {eas.safety_advice('Earthquake Report')} - "
+                  f"EMERGENCY - {area_en.upper()} - ",
             event_code="EQW",
             area_code=f"{area}0000",
             source="test",
@@ -1583,7 +1584,8 @@ def _synthetic_alert(kind: str, area: str) -> "object | None":
         area_en=area_en,
         detail="Issued by the Japan Meteorological Agency.",
         crawl=f"EMERGENCY - {area_en.upper()} - STORM WARNING IN EFFECT - "
-              f"TAKE PRECAUTIONS - EMERGENCY - {area_en.upper()} - ",
+              f"{eas.safety_advice('Storm Warning')} - "
+              f"EMERGENCY - {area_en.upper()} - ",
         event_code="SWW",
         area_code=f"{area}0000",
         source="test",

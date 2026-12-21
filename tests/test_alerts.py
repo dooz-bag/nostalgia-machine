@@ -708,3 +708,19 @@ def test_select_still_airs_an_escalation_within_the_cooldown():
         headline_cooldown_minutes=60, already_aired=[advisory.key()],
     )
     assert [alert.headline for alert in chosen] == ["Storm Warning"]
+
+
+# ------------------------------------------------------------- safety advice
+def test_every_warning_name_has_specific_safety_advice():
+    """Each hazard gets its own instruction, not the generic fallback."""
+    for _ja, en in alerts.WARNING_NAMES.values():
+        assert en in alerts.SAFETY_ADVICE, en
+    assert alerts.safety_advice("Something Unknown") == alerts.DEFAULT_SAFETY_ADVICE
+
+
+def test_high_wave_advisory_crawl_carries_shoreline_advice():
+    records = [_warning("2026-12-19T16:05:00+09:00", "130010", 16)]
+    found = alerts.decide_weather(records, THRESHOLDS)
+    assert len(found) == 1
+    assert "HIGH WAVE ADVISORY IN EFFECT" in found[0].crawl
+    assert "STAY AWAY FROM SHORELINES" in found[0].crawl
