@@ -50,6 +50,11 @@ cannot be identified" stay distinguishable when reading a dry run.
 """
 
 #: Names that are never part of the season, whatever their size.
+#:
+#: Matched as substrings, so keep entries long enough not to hide inside an
+#: ordinary title. "nfo" used to be here and silently skipped "18 Unfortunate
+#: Cookie" as a disc extra ("u-nfo-rtunate"); .nfo files are already refused by
+#: the non-video check, so the token is not needed.
 _JUNK_TOKENS = (
     "sample",
     "trailer",
@@ -59,7 +64,6 @@ _JUNK_TOKENS = (
     "behindthescenes",
     "interview",
     "commentary",
-    "nfo",
     # Filename fragments that mark disc extras rather than episodes.
     "deleted scene",
     "animatic",

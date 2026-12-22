@@ -178,3 +178,22 @@ def test_shows_yaml_snippet_emits_a_window() -> None:
     )
     assert "eligibility: window" in snippet
     assert 'airing_from: "2004-11-01"' in snippet
+
+
+def test_a_title_containing_nfo_is_not_a_disc_extra(tmp_path) -> None:
+    """"Unfortunate" contains "nfo": substring junk matching must not eat it."""
+    root = tmp_path / "incoming"
+    (root / "dexters-laboratory" / "Season 02").mkdir(parents=True)
+    _write(
+        root / "dexters-laboratory" / "Season 02"
+        / "18 Unfortunate Cookie - The Muffin King.mp4",
+        100,
+    )
+    shows = {
+        "dexters-laboratory": ShowConfig(
+            title="Dexter's Laboratory", folder="shows/dexters-laboratory"
+        )
+    }
+    candidates = mediaimport.plan_import(root, shows, tmp_path / "shows", min_bytes=0)
+    assert [c.status for c in candidates] == [mediaimport.OK]
+    assert candidates[0].key == "dexters-laboratory:s02e018"
