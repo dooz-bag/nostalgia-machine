@@ -525,7 +525,7 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
     an ordinary item rather than a graphics layer: the streamer only mounts the
     media tree, and a lavfi item cannot carry a per-item overlay.
     """
-    from .alerts import prune_pending
+    from .alerts import TICKER_PERIOD_MS, prune_pending
 
     state_path = paths.alerts_state
     if not state_path.is_file():
@@ -568,8 +568,31 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
         )
         if boundary is None:
             continue
-        duration_ms = config.alerts.duration_seconds * 1000
+        style = entry.get("style", "eas")
+        duration_ms = int(
+            entry.get("duration_ms") or config.alerts.duration_seconds * 1000
+        )
         if boundary + duration_ms > plan.day_end_ms:
+            continue
+        if style == "ticker":
+            # An advisory never interrupts the show: the bar is a graphics layer
+            # the streamer composites over whatever is playing, so the only
+            # change is which items carry the layer. Every item overlapping the
+            # window gets it, all phased to the same wall-clock moment, so the
+            # bar stays up across an item boundary.
+            phase_ms = boundary % TICKER_PERIOD_MS
+            plan.items = [
+                replace(
+                    item,
+                    ticker=str(path),
+                    ticker_phase_ms=phase_ms,
+                    ticker_hold_ms=duration_ms,
+                )
+                if item.end_ms > boundary and item.start_ms < boundary + duration_ms
+                else item
+                for item in plan.items
+            ]
+            inserted += 1
             continue
         alert_item = PlannedItem(
             item_id=f"{plan.day:%Y%m%d}-alert-{inserted:02d}",

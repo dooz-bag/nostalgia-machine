@@ -998,7 +998,12 @@ templates are shared the same way: a secondary channel with no `continuity.yaml`
 inherits the root channel's, and dropping one in its folder overrides it.
 
 Alerts are project-wide: `config/alerts.yaml` at the top level applies to every
-channel, and one rendered bulletin is spliced into all of them.
+channel, and one rendered bulletin is spliced into all of them. Advisories
+(注意報) can be given a quieter treatment: `advisory_style: ticker` renders a
+WeatherStar-styled crawl bar and has the streamer composite it over whatever is
+playing for `ticker_seconds` (default 120 s) -- nothing is inserted into the
+schedule, so the show keeps running. Warnings (警報), 特別警報, earthquakes and
+tsunami always take the EAS card.
 
 Prepare a channel's media with `scripts\prepare-channel.ps1 -Channel <id>` (run
 with `-DryRun` first). Its collections live in `scripts/channels/<id>.json`, so

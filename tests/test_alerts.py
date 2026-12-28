@@ -724,3 +724,172 @@ def test_high_wave_advisory_crawl_carries_shoreline_advice():
     assert len(found) == 1
     assert "HIGH WAVE ADVISORY IN EFFECT" in found[0].crawl
     assert "STAY AWAY FROM SHORELINES" in found[0].crawl
+
+
+# --------------------------------------------------------------------- ticker
+def test_weather_advisory_is_marked_advisory_and_warning_is_not():
+    advisory = alerts.decide_weather(
+        [_warning("2026-12-19T16:05:00+09:00", "130010", 15)], THRESHOLDS
+    )
+    warning = alerts.decide_weather(
+        [_warning("2026-12-19T16:05:00+09:00", "130010", 25)], THRESHOLDS
+    )
+    assert advisory[0].severity == "advisory"
+    assert warning[0].severity == "warning"
+
+
+def test_treatment_sends_only_advisories_to_the_ticker():
+    advisory = replace(
+        _area_alert(0, "Strong Wind Advisory", "Tokyo", "東京都", "130010"),
+        severity="advisory",
+    )
+    warning = _area_alert(0, "Storm Warning", "Tokyo", "東京都", "130010")
+    assert alerts.treatment(advisory, advisory_style="ticker") == "ticker"
+    assert alerts.treatment(warning, advisory_style="ticker") == "eas"
+    assert alerts.treatment(advisory, advisory_style="eas") == "eas"
+
+
+def test_ticker_crawl_text_carries_the_city_the_note_and_the_agency():
+    alert = replace(
+        _area_alert(1_767_000_000_000, "Strong Wind Advisory", "Tokyo", "東京都", "130010"),
+        severity="advisory",
+    )
+    text = alerts.ticker_crawl_text(alert)
+    assert "STRONG WIND ADVISORY" in text
+    assert "TOKYO" in text
+    assert "SECURE LOOSE OBJECTS" in text
+    assert "JAPAN METEOROLOGICAL AGENCY" in text
+    assert "ISSUED " in text and "JST" in text
+
+
+def test_ticker_graphics_layer_sits_at_the_bottom_and_shows_at_the_window():
+    layer = alerts.ticker_graphics_layer(
+        "/app/media/derived/alerts/t.mp4", phase_ms=1234, hold_ms=120_000
+    )
+    assert layer["location"] == "bottom_center"
+    assert layer["source"]["path"] == "/app/media/derived/alerts/t.mp4"
+    timing = layer["timing"]
+    assert timing["timing_type"] == "periodic"
+    assert timing["clock"] == "wall"
+    assert timing["phase_offset_ms"] == 1234
+    assert timing["hold_ms"] == 120_000
+    assert timing["frequency_ms"] == alerts.TICKER_PERIOD_MS
+
+
+def test_prune_pending_honours_a_longer_ticker_window():
+    now = 10_000_000
+    state = {
+        "pending": [
+            {"key": "ticker", "start_ms": now - 60_000, "duration_ms": 120_000},
+            {"key": "eas", "start_ms": now - 60_000},
+        ]
+    }
+    assert alerts.prune_pending(state, now, 44) is True
+    assert [entry["key"] for entry in state["pending"]] == ["ticker"]
+
+
+def test_splice_attaches_an_advisory_ticker_to_the_overlapping_items(tmp_path: Path):
+    import datetime
+
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    clip = paths.media("derived", "alerts", "ticker.mp4")
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    clip.write_bytes(b"x")
+
+    now = int(time.time() * 1000)
+    window_ms = 120_000
+    state = {
+        "aired": [],
+        "pending": [{
+            "key": "k", "headline": "Strong Wind Advisory", "area": "Tokyo",
+            "path": str(clip), "start_ms": now + 60_000,
+            "style": "ticker", "duration_ms": window_ms,
+        }],
+    }
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    plan = Plan(
+        day=datetime.date(2026, 12, 19), channel_name="Adult Swim",
+        channel_number="1", tvg_id="adultswim.1",
+    )
+    plan.day_start_ms = now
+    plan.day_end_ms = now + 3_600_000
+    plan.items = [
+        PlannedItem("a", "episode", now, now + 600_000, "x", "a.mp4"),
+        PlannedItem("b", "bump", now + 600_000, now + 630_000, "y", "b.mp4"),
+        PlannedItem("c", "episode", now + 630_000, now + 1_200_000, "z", "c.mp4"),
+    ]
+
+    assert _splice_alerts(plan, config, paths) == 1
+
+    # Nothing was inserted or shifted: the advisory never interrupts the show.
+    assert [item.kind for item in plan.items] == ["episode", "bump", "episode"]
+    assert [item.start_ms for item in plan.items] == [now, now + 600_000, now + 630_000]
+    first, bump, second = plan.items
+    assert first.ticker is None  # ended exactly at the boundary
+    assert bump.ticker == str(clip) and second.ticker == str(clip)
+    phase = (now + 600_000) % alerts.TICKER_PERIOD_MS
+    assert {bump.ticker_phase_ms, second.ticker_phase_ms} == {phase}
+    assert bump.ticker_hold_ms == second.ticker_hold_ms == window_ms
+
+    # And the layer reaches the playout document with the same timing.
+    from nostalgia.emit import to_playout_json
+
+    payload = to_playout_json(plan)
+    assert "graphics" not in payload["items"][0]
+    layer = payload["items"][1]["graphics"][-1]
+    assert layer["location"] == "bottom_center"
+    assert layer["source"]["path"] == clip.as_posix()
+    assert layer["timing"]["hold_ms"] == window_ms
+    assert layer["timing"]["phase_offset_ms"] == phase
+
+
+def test_ticker_item_is_not_merged_into_a_break(tmp_path: Path):
+    """A merged break entry carries no graphics; a ticker item must stay alone."""
+    item = PlannedItem(
+        "b", "ad", 0, 30_000, "y", "b.mp4", conformed=True, ticker="/tmp/ticker.mp4"
+    )
+    assert item.mergeable is False
+
+
+def test_render_ticker_writes_a_silent_playable_strip(tmp_path: Path):
+    import shutil
+    import subprocess
+
+    from nostalgia.bumpgen import resolve_font
+
+    if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
+        pytest.skip("ffmpeg not available")
+    japanese = (
+        resolve_font("IPAexGothic") or resolve_font("MS Gothic") or resolve_font("Yu Gothic")
+    )
+    if japanese is None:
+        pytest.skip("no Japanese font installed")
+    alert = replace(
+        _area_alert(1_767_000_000_000, "Strong Wind Advisory", "Tokyo", "東京都", "130010"),
+        severity="advisory",
+    )
+    target = tmp_path / "ticker.mp4"
+    alerts.render_ticker(
+        alert,
+        target=target,
+        width=640,
+        height=96,
+        seconds=1,
+        latin_font=alerts.ASSETS / "Star4000.ttf",
+        japanese_font=japanese,
+    )
+    assert target.is_file() and target.stat().st_size > 0
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+         "-of", "csv=p=0", str(target)],
+        capture_output=True, text=True, timeout=60,
+    )
+    # Video only: the advisory bar is silent -- no tone, no voice.
+    assert probe.stdout.strip() == "video"

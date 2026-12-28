@@ -680,6 +680,24 @@ class AlertsConfig(_Model):
     duration_seconds: int = Field(default=44, ge=10, le=180)
     """How long the alert occupies the channel."""
 
+    advisory_style: Literal["eas", "ticker"] = "eas"
+    """How 注意報 advisories are presented.
+
+    ``eas`` -- the same full EAS card a warning gets. ``ticker`` -- the quiet
+    crawl bar composited over the programme for :attr:`ticker_seconds` (no tone,
+    no voice, the show keeps playing), styled after the 1990s US WeatherStar
+    displays. Warnings, 特別警報, earthquakes and tsunami always take the card.
+    """
+
+    ticker_seconds: int = Field(default=120, ge=10, le=600)
+    """How long the advisory crawl bar stays on screen."""
+
+    ticker_speed: int = Field(default=110, ge=40, le=400)
+    """Crawl speed in pixels per second (the EAS card's crawl runs at 140)."""
+
+    ticker_height_percent: float = Field(default=13.3, ge=6, le=30)
+    """Height of the bar as a percentage of the frame height."""
+
     bursts: int = Field(default=3, ge=1, le=3)
     """How many times the SAME header is sent. Three is the standard."""
 

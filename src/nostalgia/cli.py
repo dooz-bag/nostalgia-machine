@@ -357,6 +357,12 @@ def _parser() -> argparse.ArgumentParser:
     test_cmd.add_argument(
         "--area", default="13", help="two-digit prefecture prefix (default Tokyo)"
     )
+    test_cmd.add_argument(
+        "--advisory",
+        action="store_true",
+        help="synthesise an advisory instead of a warning (renders the ticker bar "
+        "when advisory_style: ticker)",
+    )
 
     alerts_sub.add_parser(
         "status", help="what has aired recently, and what is pending"
@@ -1415,17 +1421,17 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
         return 0
 
     if command == "test":
-        alert = _synthetic_alert(args.kind, args.area)
+        alert = _synthetic_alert(args.kind, args.area, advisory=args.advisory)
         if alert is None:
             print(f"error: unknown area {args.area!r}", file=sys.stderr)
             return 1
         try:
-            target = _render_alert(alert, config, paths, settings)
+            target, style = _render_any_alert(alert, config, paths, settings)
         except eas.AlertError as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(f"rendered {target}")
-        print(f"  {alert.headline} / {alert.headline_ja} for {alert.area_en}")
+        print(f"  {alert.headline} / {alert.headline_ja} for {alert.area_en} ({style})")
         return 0
 
     # poll
@@ -1475,7 +1481,7 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
     rendered: list[dict] = []
     for alert in chosen:
         try:
-            target = _render_alert(alert, config, paths, settings)
+            target, style = _render_any_alert(alert, config, paths, settings)
         except eas.AlertError as exc:
             print(f"  cannot render {alert.headline}: {exc}", file=sys.stderr)
             continue
@@ -1486,6 +1492,13 @@ def _cmd_alerts(args, config, paths: Paths) -> int:
                 "headline": alert.headline,
                 "area": alert.area_en,
                 "path": str(target),
+                # How the alert is presented: "eas" for the card spliced into the
+                # schedule, "ticker" for the advisory bar composited over the show.
+                "style": style,
+                "duration_ms": (
+                    settings.ticker_seconds if style == "ticker"
+                    else settings.duration_seconds
+                ) * 1000,
                 # When the alert may take the channel. `emit` splices it at the
                 # first boundary at or after this, so it is never mid-item.
                 #
@@ -1535,7 +1548,7 @@ def _write_alerts_state(paths: Paths, state: dict) -> None:
     path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
 
 
-def _synthetic_alert(kind: str, area: str) -> "object | None":
+def _synthetic_alert(kind: str, area: str, *, advisory: bool = False) -> "object | None":
     """A representative alert, for checking the render path on demand."""
     from . import alerts as eas
 
@@ -1575,20 +1588,26 @@ def _synthetic_alert(kind: str, area: str) -> "object | None":
             area_code="000000",
             source="test",
         )
+    headline, headline_ja, severity = (
+        ("Strong Wind Advisory", "強風注意報", "advisory")
+        if advisory
+        else ("Storm Warning", "暴風警報", "warning")
+    )
     return eas.Alert(
         kind="weather",
         issued_ms=now_ms,
-        headline="Storm Warning",
-        headline_ja="暴風警報",
+        headline=headline,
+        headline_ja=headline_ja,
         area_ja=area_ja,
         area_en=area_en,
         detail="Issued by the Japan Meteorological Agency.",
-        crawl=f"EMERGENCY - {area_en.upper()} - STORM WARNING IN EFFECT - "
-              f"{eas.safety_advice('Storm Warning')} - "
+        crawl=f"EMERGENCY - {area_en.upper()} - {headline.upper()} IN EFFECT - "
+              f"{eas.safety_advice(headline)} - "
               f"EMERGENCY - {area_en.upper()} - ",
         event_code="SWW",
         area_code=f"{area}0000",
         source="test",
+        severity=severity,
     )
 
 
@@ -1606,6 +1625,62 @@ def _resolve_alert_font(family: str, fallbacks: Sequence[str]) -> Path | None:
         if found is not None:
             return found
     return None
+
+
+def _render_any_alert(alert, config, paths: Paths, settings) -> tuple[Path, str]:
+    """Render *alert* the way the channel is configured to present it.
+
+    Returns the file and the style used: ``eas`` (the card spliced into the
+    schedule) or ``ticker`` (the advisory crawl bar composited over the show).
+    """
+    from . import alerts as eas
+
+    style = eas.treatment(alert, advisory_style=settings.advisory_style)
+    if style == "ticker":
+        return _render_ticker_asset(alert, config, paths, settings), style
+    return _render_alert(alert, config, paths, settings), style
+
+
+def _render_ticker_asset(alert, config, paths: Paths, settings) -> Path:
+    """Render the advisory crawl bar for one alert.
+
+    The bar is a video strip -- not a card -- which the streamer composites over
+    the bottom of the picture. It uses the bundled Star 4000 pixel face for the
+    crawl and the tag, and the configured Japanese face for the kanji headline.
+    """
+    from . import alerts as eas
+
+    pixel = eas.ASSETS / "Star4000.ttf"
+    latin = pixel if pixel.is_file() else _resolve_alert_font(
+        settings.latin_font, ("Consolas", "Courier New", "DejaVu Sans Mono")
+    )
+    japanese = _resolve_alert_font(
+        settings.japanese_font, ("Yu Gothic", "MS Gothic", "Noto Sans CJK JP")
+    )
+    if latin is None or japanese is None:
+        raise eas.AlertError(
+            f"cannot find fonts ({settings.latin_font!r}, {settings.japanese_font!r}); "
+            "the scheduler image ships Liberation Mono, and IPAex Gothic is 3.3 MB"
+        )
+
+    folder = paths.alerts_root
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = f"{alert.kind}-{alert.issued_ms}"
+    bar_height = max(
+        2, int(round(config.encoding.height * settings.ticker_height_percent / 100))
+    )
+    return eas.render_ticker(
+        alert,
+        target=folder / f"{stamp}-ticker.mp4",
+        width=config.encoding.width,
+        height=bar_height,
+        # +1 s: the layer fades in over a second before the hold begins, and the
+        # strip has to still have frames left while the bar is fully faded in.
+        seconds=settings.ticker_seconds + 1.0,
+        latin_font=latin,
+        japanese_font=japanese,
+        speed=settings.ticker_speed,
+    )
 
 
 def _render_alert(alert, config, paths: Paths, settings) -> Path:

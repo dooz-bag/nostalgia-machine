@@ -50,6 +50,11 @@ FROZEN_WARNING_JSON = "https://www.jma.go.jp/bosai/warning/data/warning/130000.j
 
 USER_AGENT = "nostalgia-machine/1.0 (+https://github.com/dooz-bag/nostalgia-machine)"
 
+#: Where the ticker bar's pixel typeface lives. The look is a recreation of The
+#: Weather Channel's 1990s "WeatherStar 4000" text displays, and the font is the
+#: MIT-licensed Star 4000 face bundled by the ws4kp project (see assets/README.md).
+ASSETS = Path(__file__).with_name("assets")
+
 #: JMA intensity strings, ordered so they compare correctly.
 INTENSITY_ORDER = {
     "1": 1.0, "2": 2.0, "3": 3.0, "4": 4.0,
@@ -186,6 +191,15 @@ class Alert:
 
     source: str = ""
     """Where it came from, for the log and for attribution."""
+
+    severity: str = "warning"
+    """``emergency`` | ``warning`` | ``advisory``.
+
+    Only 注意報 advisories are soft: when the channel is configured with
+    ``advisory_style: ticker`` they get the quiet crawl bar over the programme
+    instead of the EAS card. 警報, 特別警報, earthquakes and tsunami forecasts
+    always take the EAS card -- those are the ones worth interrupting a show for.
+    """
 
     def key(self) -> str:
         """A stable identity, so the same bulletin is never aired twice."""
@@ -402,6 +416,11 @@ def decide_weather(
                 if prefecture is None:
                     continue
                 area_ja, area_en = prefecture
+                severity = (
+                    "advisory"
+                    if code not in WARNING_CODES
+                    else ("emergency" if code == 35 else "warning")
+                )
                 alerts.append(
                     Alert(
                         kind="weather",
@@ -420,6 +439,7 @@ def decide_weather(
                         event_code="SWW",
                         area_code=area_code,
                         source="JMA warning archive",
+                        severity=severity,
                     )
                 )
     return alerts
@@ -508,6 +528,18 @@ def select(
     return chosen
 
 
+def treatment(alert: Alert, *, advisory_style: str = "eas") -> str:
+    """How the channel should present *alert*: the ``eas`` card or the ``ticker``.
+
+    Advisories are information, not an emergency. On a channel configured with
+    ``advisory_style: ticker`` a 注意報 becomes the quiet crawl bar composited
+    over the programme; everything else keeps the EAS card it has always had.
+    """
+    if alert.severity == "advisory" and advisory_style == "ticker":
+        return "ticker"
+    return "eas"
+
+
 # ------------------------------------------------------------------ SAME audio
 #: SAME standard: 520.83 baud, mark 2083.3 Hz (4 cycles/bit), space 1562.5 Hz
 #: (3 cycles/bit). ``3125/6`` is the correct constant; ``5205/6`` is 867.5 baud,
@@ -523,12 +555,17 @@ SAMPLE_RATE = 22050
 def prune_pending(state: dict, now_ms: int, duration_seconds: int) -> bool:
     """Drop pending alerts whose airing window has closed.
 
-    A pending entry is live until ``start_ms + duration``; after that ``emit``
-    can never splice it, so it is only left in the list by accident. It has to
-    go: the scheduler loop emits every poll while ``pending`` is non-empty, and
-    an entry stuck there forever means the whole horizon is rebuilt every two
-    minutes. A mid-show rebuild also moves the rest of the day onto different
-    episodes, which is exactly the "the channel jumped" report.
+    A pending entry is live until ``start_ms + its duration``; after that
+    ``emit`` can never splice it, so it is only left in the list by accident. It
+    has to go: the scheduler loop emits every poll while ``pending`` is
+    non-empty, and an entry stuck there forever means the whole horizon is
+    rebuilt every two minutes. A mid-show rebuild also moves the rest of the
+    day onto different episodes, which is exactly the "the channel jumped"
+    report.
+
+    The entry carries its own ``duration_ms`` (the ticker bar lasts longer than
+    an EAS card); *duration_seconds* is the fallback for entries written before
+    that field existed.
 
     Mutates *state* in place and returns True when the list changed, so callers
     can decide whether the state file needs writing.
@@ -539,7 +576,9 @@ def prune_pending(state: dict, now_ms: int, duration_seconds: int) -> bool:
     live = [
         entry
         for entry in pending
-        if int(entry.get("start_ms", 0)) + duration_seconds * 1000 >= now_ms
+        if int(entry.get("start_ms", 0))
+        + int(entry.get("duration_ms") or duration_seconds * 1000)
+        >= now_ms
     ]
     if len(live) == len(pending):
         return False
@@ -689,13 +728,25 @@ def _escape(text: str) -> str:
 
 
 def _drawtext(
-    text: str, *, font: Path, size: int, colour: str, y: int, enable: str | None = None
+    text: str,
+    *,
+    font: Path,
+    size: int,
+    colour: str,
+    y: int,
+    enable: str | None = None,
+    x: str | None = None,
+    shadow: tuple[int, int] | None = None,
 ) -> str:
     escaped = str(font).replace("\\", "/").replace(":", "\\:")
     clause = f":enable='{enable}'" if enable else ""
+    shadow_clause = (
+        f":shadowcolor=black:shadowx={shadow[0]}:shadowy={shadow[1]}" if shadow else ""
+    )
+    xexpr = x if x is not None else "(w-text_w)/2"
     return (
         f"drawtext=text='{_escape(text)}':fontfile='{escaped}'"
-        f":fontsize={size}:fontcolor={colour}:x=(w-text_w)/2:y={y}{clause}"
+        f":fontsize={size}:fontcolor={colour}:x={xexpr}:y={y}{clause}{shadow_clause}"
     )
 
 
@@ -806,6 +857,156 @@ def render_video(
     return target
 
 
+# ------------------------------------------------------------------- ticker
+#: Advisory 注意報 bulletins do not get the EAS card. They get a crawl bar drawn
+#: over the programme by the streamer (a ``graphics`` layer), styled after The
+#: Weather Channel's 1990s WeatherStar 4000 text displays: a navy gradient with
+#: orange rules, a blue tag block carrying ``JMA`` and the kanji headline, and a
+#: white pixel-font crawl.
+TICKER_ORANGE = "0xE88A00"
+TICKER_TAG_BG = "0x1A2C92"
+TICKER_PERIOD_MS = 86_400_000
+"""One day: the wall-clock period of the layer's appear-once timing."""
+
+
+def ticker_crawl_text(alert: Alert) -> str:
+    """The line that scrolls across the bar: what, where, when and the note."""
+    issued = datetime.fromtimestamp(alert.issued_ms / 1000, JST)
+    return (
+        f"{alert.headline.upper()}   •   {alert.area_en.upper()}   •   "
+        f"ISSUED {issued:%H:%M} JST   •   {safety_advice(alert.headline)}   •   "
+        f"JAPAN METEOROLOGICAL AGENCY   •   "
+    )
+
+
+def _ticker_crawl(
+    text: str, *, font: Path, size: int, colour: str, y: int, speed: int
+) -> str:
+    """The right-to-left crawl with a drop shadow.
+
+    ``x=w-mod(t*speed, w+text_w)`` keeps the pattern periodic at ``w+text_w``
+    pixels of travel, so the video loops without a seam however long it runs.
+    """
+    escaped = str(font).replace("\\", "/").replace(":", "\\:")
+    return (
+        f"drawtext=text='{_escape(text)}':fontfile='{escaped}'"
+        f":fontsize={size}:fontcolor={colour}:y={y}"
+        f":x=w-mod(t*{speed}\\,w+text_w)"
+        f":shadowcolor=black:shadowx=2:shadowy=2"
+    )
+
+
+def render_ticker(
+    alert: Alert,
+    *,
+    target: Path,
+    width: int,
+    height: int,
+    seconds: float,
+    latin_font: Path,
+    japanese_font: Path,
+    speed: int = 110,
+    fps: int = 30,
+) -> Path:
+    """Render the advisory crawl bar as a silent, seamlessly looping video strip.
+
+    The strip is composited over the show by the streamer (see
+    :func:`ticker_graphics_layer`) -- it is not an item in the schedule, so the
+    programme never stops. The crawl filter comes first and the tag block is
+    drawn *after* it, which is what clips the scrolling text at the tag's right
+    edge the way a character generator would.
+    """
+    height -= height % 2  # yuv420p needs even dimensions
+    rule = max(2, round(height * 0.04))
+    tag_w = round(height * 1.56)
+    filters = [
+        _ticker_crawl(
+            ticker_crawl_text(alert),
+            font=latin_font,
+            size=round(height * 0.32),
+            colour="white",
+            y=round(height * 0.30),
+            speed=speed,
+        ),
+        f"drawbox=x=0:y=0:w=iw:h={rule}:color={TICKER_ORANGE}:t=fill",
+        f"drawbox=x=0:y={rule}:w={tag_w}:h=ih-{rule}:color={TICKER_TAG_BG}:t=fill",
+        f"drawbox=x={tag_w}:y={rule}:w={rule}:h=ih-{rule}:color={TICKER_ORANGE}:t=fill",
+        _drawtext(
+            "JMA",
+            font=latin_font,
+            size=round(height * 0.42),
+            colour="0xFFFF00",
+            y=round(height * 0.08),
+            x=str(round(height * 0.12)),
+            shadow=(1, 1),
+        ),
+        _drawtext(
+            alert.headline_ja,
+            font=japanese_font,
+            size=round(height * 0.24),
+            colour="white",
+            y=round(height * 0.60),
+            x=str(round(height * 0.12)),
+            shadow=(1, 1),
+        ),
+    ]
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source = (
+        f"gradients=s={width}x{height}:c0=0x102080:c1=0x001040"
+        # speed=0: the filter rotates the gradient over time by default, which
+        # made the bar shimmer diagonally; the channel's bar is a still frame.
+        f":x0=0:y0=0:x1=0:y1={height}:speed=0:d={seconds}:r={fps}"
+    )
+    result = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", source,
+            "-vf", ",".join(filters),
+            "-t", str(seconds),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-r", str(fps), "-an", str(target),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    if result.returncode != 0 or not target.is_file():
+        raise AlertError(f"cannot render the ticker bar: {result.stderr.strip()[:300]}")
+    return target
+
+
+def ticker_graphics_layer(
+    path: str,
+    *,
+    phase_ms: int,
+    hold_ms: int,
+    fade_ms: int = 1000,
+    width_percent: float = 100.0,
+) -> dict:
+    """A playout ``graphics`` layer that composites the ticker over the picture.
+
+    Anchored ``bottom_center`` at the full content width, so the strip sits
+    flush along the bottom of the picture. The timing is a wall-clock cycle of
+    one day phased to *phase_ms*: the bar fades in the moment the window starts,
+    holds for *hold_ms* and is then gone for the rest of the cycle. (Each day is
+    its own playout file, so the next cycle never reappears in the same file.)
+    """
+    return {
+        "source": {"source_type": "local", "path": path},
+        "location": "bottom_center",
+        "width_percent": width_percent,
+        "within_source_content": True,
+        "timing": {
+            "timing_type": "periodic",
+            "clock": "wall",
+            "frequency_ms": TICKER_PERIOD_MS,
+            "phase_offset_ms": phase_ms,
+            "fade_ms": fade_ms,
+            "hold_ms": hold_ms,
+        },
+    }
+
+
 __all__ = [
     "Alert",
     "AlertError",
@@ -817,7 +1018,11 @@ __all__ = [
     "poll",
     "prune_pending",
     "render_card",
+    "render_ticker",
     "render_video",
     "same_header",
     "select",
+    "ticker_crawl_text",
+    "ticker_graphics_layer",
+    "treatment",
 ]

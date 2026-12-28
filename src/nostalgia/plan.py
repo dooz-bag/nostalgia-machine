@@ -94,6 +94,23 @@ class PlannedItem:
     ``_absorb_remainder``). Its file is shorter than its entry, so joining it to a
     neighbour would move that shortfall to the end of the whole run."""
 
+    ticker: str | None = None
+    """Path of an advisory ticker bar the streamer should composite over this item.
+
+    Advisory alerts never interrupt the show: the bar is a ``graphics`` layer
+    drawn over whatever is playing, for the window recorded below.
+    """
+
+    ticker_phase_ms: int | None = None
+    """Start of the ticker's appearance window, epoch ms modulo 24 h.
+
+    The layer's timing is a one-day wall-clock cycle phased to this offset, so
+    the bar fades in at the wall-clock moment the window starts.
+    """
+
+    ticker_hold_ms: int | None = None
+    """How long the ticker stays fully on screen, in milliseconds."""
+
     @property
     def duration_ms(self) -> int:
         return self.end_ms - self.start_ms
@@ -107,6 +124,9 @@ class PlannedItem:
         unconformed file has different stream parameters and cannot be copied, and
         a programme is never merged -- it is the one thing worth keeping separate.
         A stretched item is left out too: it has to end where its file ends.
+        An item carrying an advisory ticker layer is left out as well -- a merged
+        run is written as one ``source`` with no graphics, which would silently
+        drop the bar for the seconds the window covers.
         """
         return (
             self.conformed
@@ -115,6 +135,7 @@ class PlannedItem:
             and self.in_point_ms is None
             and self.out_point_ms is None
             and not self.stretched
+            and self.ticker is None
         )
 
 

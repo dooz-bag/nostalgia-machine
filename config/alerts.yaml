@@ -45,6 +45,18 @@ alerts:
   # 3x header + tone + voice + 3x header + 3x NNNN + tone.
   duration_seconds: 44
 
+  # 注意報 advisories are information, not an emergency: instead of the EAS
+  # card they get the quiet crawl bar composited over the programme -- the
+  # WeatherStar-styled ticker the channel shows without interrupting the show.
+  # 警報 (warnings), 特別警報, earthquakes and tsunami keep the full EAS card.
+  advisory_style: ticker
+
+  # How long the ticker bar stays on screen, how fast its crawl runs (px/s) and
+  # how tall the bar is as a percentage of the frame height.
+  ticker_seconds: 120
+  ticker_speed: 110
+  ticker_height_percent: 13.3
+
   # How many times the SAME header is sent. Three is the standard: there is no
   # checksum, so decoders take best-two-of-three per byte.
   bursts: 3

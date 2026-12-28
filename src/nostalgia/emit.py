@@ -149,8 +149,23 @@ def to_playout_json(
             "finish": rfc3339(finish),
             "source": source,
         }
+        graphics: list[dict] = []
         if item.watermark and watermark_layer is not None:
-            entry["graphics"] = [watermark_layer]
+            graphics.append(watermark_layer)
+        if item.ticker and item.ticker_hold_ms:
+            # Advisory crawl bar: a graphics layer composited over the picture
+            # for its wall-clock window, so the show never stops.
+            from .alerts import ticker_graphics_layer
+
+            graphics.append(
+                ticker_graphics_layer(
+                    _seen_by_streamer(item.ticker),
+                    phase_ms=item.ticker_phase_ms or 0,
+                    hold_ms=item.ticker_hold_ms,
+                )
+            )
+        if graphics:
+            entry["graphics"] = graphics
         items.append(entry)
     return {
         "$schema": PLAYOUT_SCHEMA,
