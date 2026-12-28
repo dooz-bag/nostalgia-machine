@@ -562,6 +562,13 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
             continue
         if start_ms > horizon_ms:
             continue
+        # Only the day the alert belongs to. Every day in the horizon has an
+        # item boundary after *start_ms*, so without this guard an alert that
+        # is still pending while the horizon is rebuilt would also be spliced
+        # at midnight of the following days (for a ticker bar: a stray layer
+        # window at 00:00 tomorrow).
+        if not (plan.day_start_ms <= start_ms < plan.day_end_ms):
+            continue
         # The earliest boundary at or after the alert's start.
         boundary = next(
             (item.end_ms for item in plan.items if item.end_ms >= start_ms), None

@@ -850,6 +850,51 @@ def test_splice_attaches_an_advisory_ticker_to_the_overlapping_items(tmp_path: P
     assert layer["timing"]["phase_offset_ms"] == phase
 
 
+def test_splice_leaves_other_days_in_the_horizon_alone(tmp_path: Path):
+    """A pending alert belongs to its own day only.
+
+    `emit` rebuilds every day of the horizon, and every day has an item
+    boundary after the alert's start time; without the day guard the alert
+    (for a ticker: a stray layer window) appeared at midnight of the days
+    after.
+    """
+    import datetime
+
+    library = tmp_path / "lib"
+    library.mkdir()
+    paths = Paths(library)
+    paths.ensure_runtime_dirs()
+    config = load_config(Path(__file__).resolve().parents[1] / "config")
+    config = config.model_copy(update={"alerts": _alerts_config()})
+
+    clip = paths.media("derived", "alerts", "ticker.mp4")
+    clip.parent.mkdir(parents=True, exist_ok=True)
+    clip.write_bytes(b"x")
+
+    now = int(time.time() * 1000)
+    state = {
+        "aired": [],
+        "pending": [{
+            "key": "k", "headline": "Strong Wind Advisory", "area": "Tokyo",
+            "path": str(clip), "start_ms": now + 60_000,
+            "style": "ticker", "duration_ms": 120_000,
+        }],
+    }
+    (paths.data_dir / "alerts.json").write_text(json.dumps(state), encoding="utf-8")
+
+    tomorrow = now + 24 * 3_600_000
+    plan = Plan(
+        day=datetime.date(2026, 12, 20), channel_name="Adult Swim",
+        channel_number="1", tvg_id="adultswim.1",
+    )
+    plan.day_start_ms = tomorrow
+    plan.day_end_ms = tomorrow + 24 * 3_600_000
+    plan.items = [PlannedItem("a", "episode", tomorrow, tomorrow + 600_000, "x", "a.mp4")]
+
+    assert _splice_alerts(plan, config, paths) == 0
+    assert plan.items[0].ticker is None
+
+
 def test_ticker_item_is_not_merged_into_a_break(tmp_path: Path):
     """A merged break entry carries no graphics; a ticker item must stay alone."""
     item = PlannedItem(
