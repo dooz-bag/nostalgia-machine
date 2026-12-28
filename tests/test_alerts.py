@@ -788,6 +788,18 @@ def test_prune_pending_honours_a_longer_ticker_window():
     assert [entry["key"] for entry in state["pending"]] == ["ticker"]
 
 
+def test_prune_pending_keeps_an_entry_until_its_spliced_window_closes():
+    """The boundary can be an episode after start_ms; pruning must use it."""
+    now = 10_000_000
+    state = {"pending": [{
+        "key": "k", "start_ms": now - 600_000, "duration_ms": 120_000,
+        "window_end_ms": now + 30_000,
+    }]}
+    assert alerts.prune_pending(state, now, 44) is False
+    state["pending"][0]["window_end_ms"] = now - 1
+    assert alerts.prune_pending(state, now, 44) is True
+
+
 def test_splice_attaches_an_advisory_ticker_to_the_overlapping_items(tmp_path: Path):
     import datetime
 

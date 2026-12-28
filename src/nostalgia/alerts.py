@@ -565,7 +565,11 @@ def prune_pending(state: dict, now_ms: int, duration_seconds: int) -> bool:
 
     The entry carries its own ``duration_ms`` (the ticker bar lasts longer than
     an EAS card); *duration_seconds* is the fallback for entries written before
-    that field existed.
+    that field existed. Once an emit has spliced the entry, the splice also
+    records ``window_end_ms`` -- the end of the slot it actually landed in --
+    because the next natural boundary can be a whole episode away from
+    ``start_ms``; dropping the entry at ``start_ms + duration`` would cancel an
+    alert that had not even aired yet.
 
     Mutates *state* in place and returns True when the list changed, so callers
     can decide whether the state file needs writing.
@@ -576,8 +580,11 @@ def prune_pending(state: dict, now_ms: int, duration_seconds: int) -> bool:
     live = [
         entry
         for entry in pending
-        if int(entry.get("start_ms", 0))
-        + int(entry.get("duration_ms") or duration_seconds * 1000)
+        if int(
+            entry.get("window_end_ms")
+            or int(entry.get("start_ms", 0))
+            + int(entry.get("duration_ms") or duration_seconds * 1000)
+        )
         >= now_ms
     ]
     if len(live) == len(pending):

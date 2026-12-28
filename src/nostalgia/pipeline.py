@@ -581,6 +581,10 @@ def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
         )
         if boundary + duration_ms > plan.day_end_ms:
             continue
+        # Remember when the window actually closes: the boundary can be a whole
+        # episode after start_ms, and prune_pending must keep the entry alive
+        # until it has actually aired.
+        entry["window_end_ms"] = boundary + duration_ms
         if style == "ticker":
             # An advisory never interrupts the show: the bar is a graphics layer
             # the streamer composites over whatever is playing, so the only
