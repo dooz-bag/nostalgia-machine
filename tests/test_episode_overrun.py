@@ -165,3 +165,37 @@ def _fake_episode_item(show_id: str, key: str):
         show_id=show_id,
         slot_index=0,
     )
+
+
+def test_a_substitute_never_takes_an_episode_another_slot_will_air(
+    config, catalog, paths
+):
+    """catdog S00E01 (73 min, 30-min slot) substituted S01E25 where the next
+    slot was already S01E25 -- the same episode twice on one day. A substitute
+    must skip what another slot of today is about to air."""
+    from nostalgia.plan import _fitting_episode
+    from nostalgia.schedule import AssignedSlot, Slot
+
+    context = _context(config, catalog, paths)
+    ring = context.rings["aqua-teen-hunger-force"]
+    assigned = AssignedSlot(
+        slot=Slot(
+            index=0, start_ms=0, end_ms=15 * 60_000, family="short", daypart="test"
+        ),
+        show_id="aqua-teen-hunger-force",
+        slot_in_day=0,
+        of_same_show=1,
+    )
+    rejected = ring.episodes[0]
+    fitting = [
+        episode
+        for episode in ring.episodes
+        if episode.duration_ms < 15 * 60_000 and episode.key != rejected.key
+    ]
+    assert len(fitting) >= 2
+    reserved = {episode.key for episode in fitting[:-1]}
+
+    replacement = _fitting_episode(assigned, rejected, context, None, reserved=reserved)
+
+    assert replacement is not None
+    assert replacement.key not in reserved

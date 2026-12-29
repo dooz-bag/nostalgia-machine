@@ -421,6 +421,18 @@ def build_plan(
             extra_tracker=extra_tracker,
         )
 
+    # What the other slots of the day will air, per show. When an episode is
+    # too long for its slot and is substituted, the substitute must not be an
+    # episode another slot is about to play: catdog S00E01 is 73 minutes in a
+    # 30-minute slot, and substituting "the next fitting episode" handed out
+    # S01E25 where the following slot was already S01E25 -- a same-day repeat.
+    reserved_by_show: dict[str, set[str]] = {}
+    for candidate in ordered:
+        if candidate.episode is not None:
+            reserved_by_show.setdefault(candidate.show_id, set()).add(
+                candidate.episode.key
+            )
+
     for position, assigned in enumerate(ordered):
         nxt = ordered[position + 1] if position + 1 < len(ordered) else None
         prev = ordered[position - 1] if position > 0 else None
@@ -437,6 +449,7 @@ def build_plan(
             generated_budget=budget,
             mark=mark,
             extra_tracker=extra_tracker,
+            reserved=reserved_by_show.get(assigned.show_id, ()),
         )
 
     if not plan.items:
@@ -839,6 +852,7 @@ def _plan_slot(
     generated_budget: GeneratedBudget,
     mark: "WatermarkRule | None" = None,
     extra_tracker: CooldownTracker | None = None,
+    reserved: Collection[str] = (),
 ) -> None:
     """Resolve one slot in two passes.
 
@@ -865,7 +879,9 @@ def _plan_slot(
     # the pod. Letting it through took the whole day down with "timeline is
     # invalid", which named neither the show nor the fix.
     if episode.duration_ms >= slot.length_ms:
-        replacement = _fitting_episode(assigned, episode, context, plan)
+        replacement = _fitting_episode(
+            assigned, episode, context, plan, reserved=reserved
+        )
         if replacement is None:
             _fill_bare_slot(plan, assigned, context, ad_tracker, mark)
             plan.warnings.append(
@@ -1388,7 +1404,12 @@ def _walk_for(assigned: AssignedSlot, context: PlanContext):
 
 
 def _fitting_episode(
-    assigned: AssignedSlot, rejected, context: PlanContext, plan: Plan | None = None
+    assigned: AssignedSlot,
+    rejected,
+    context: PlanContext,
+    plan: Plan | None = None,
+    *,
+    reserved: Collection[str] = (),
 ):
     """Another episode of the same show that fits this slot, or ``None``.
 
@@ -1407,6 +1428,10 @@ def _fitting_episode(
       episode after the rejected one may already have played -- a 45-minute
       Venture Bros episode in a 30-minute slot substituted S04E17, which had
       aired two and a half hours earlier.
+    * **Skip what another slot of today is about to air** (*reserved*). The same
+      bug in the other direction: catdog S00E01 is 73 minutes in a 30-minute
+      slot, and its substitute was S01E25 where the next slot was already
+      S01E25 -- the same episode twice in one day.
     """
     ring = context.rings.get(assigned.show_id)
     if ring is None or not ring.episodes:
@@ -1424,13 +1449,23 @@ def _fitting_episode(
         candidate = order[(start + offset) % len(order)]
         if candidate.duration_ms >= limit:
             continue
+        if candidate.key in reserved:
+            continue
         if candidate.key not in aired:
             return candidate
         if repeat is None:
             repeat = candidate
     # Every fitting episode has already aired today. A repeat is still better
     # television than handing the slot to commercials, so take the first one.
-    return repeat
+    if repeat is not None:
+        return repeat
+    # Everything that fits is claimed by another slot today: fall back to the
+    # first fitting episode that at least has not aired yet.
+    for offset in range(len(order)):
+        candidate = order[(start + offset) % len(order)]
+        if candidate.duration_ms < limit and candidate.key not in aired:
+            return candidate
+    return None
 
 
 def _fill_bare_slot(
