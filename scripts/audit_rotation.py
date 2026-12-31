@@ -76,7 +76,7 @@ def audit_channel(name: str, root: Path, data_rel: str, playout_rel: str, *, day
     playout_dir = root / playout_rel
     catalog = data_dir / "catalog.sqlite"
     result: dict = {"channel": name, "library": {}, "shows": [], "repeats": [], "upcoming_repeats": [],
-                    "horizon_duplicates": [], "notes": []}
+                    "horizon_duplicates": [], "tail_unrecorded": [], "notes": []}
     if not catalog.is_file():
         result["notes"].append(f"no catalog at {catalog}")
         return result
@@ -207,6 +207,43 @@ def audit_channel(name: str, root: Path, data_rel: str, playout_rel: str, *, day
                     "scheduled": slots[0]["when"], "gap_days": gap,
                     "threshold_days": round(threshold, 1),
                 })
+
+    # --- yesterday's playout tail not in the airings table -------------------
+    # Airings are recorded while a day is in the horizon; the evening after the
+    # last emit before midnight used to go unrecorded and the next day replayed
+    # it (Home Movies 22:17 -> 01:17). A healthy box backfills that tail on the
+    # next build, so anything listed here means the backfill did not happen.
+    yesterday = today - datetime.timedelta(days=1)
+    y_file = None
+    if playout_dir.is_dir():
+        matches = sorted(playout_dir.glob(f"{yesterday:%Y%m%d}T*.json"))
+        y_file = matches[-1] if matches else None
+    if y_file is not None:
+        try:
+            y_doc = json.loads(y_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            y_doc = {"items": []}
+        with sqlite3.connect(catalog) as con:
+            recorded = {row[0] for row in con.execute(
+                "select distinct asset_key from airings where kind='episode' and day=?",
+                (yesterday.isoformat(),),
+            )}
+        for it in y_doc.get("items") or []:
+            if not str(it.get("id", "")).endswith("-ep1"):
+                continue
+            key = by_name.get(Path(str((it.get("source") or {}).get("path") or "")).name)
+            if key is None:
+                continue
+            try:
+                finish = datetime.datetime.fromisoformat(str(it.get("finish")))
+            except ValueError:
+                continue
+            if finish.tzinfo is None:
+                finish = finish.replace(tzinfo=JST)
+            if finish <= now and key not in recorded:
+                result["tail_unrecorded"].append({
+                    "key": key, "when": _local(str(it.get("start", ""))),
+                })
     return result
 
 
@@ -251,6 +288,13 @@ def render(results: list[dict], *, days: int) -> str:
                        f"({x['gap_days']}d, lap-half {x['threshold_days']}d)")
         if len(r["upcoming_repeats"]) > 40:
             out.append(f"- … and {len(r['upcoming_repeats']) - 40} more")
+        out.append("")
+        out.append(f"**Yesterday's tail missing from the airings history: {len(r['tail_unrecorded'])}**")
+        for x in r["tail_unrecorded"][:40]:
+            out.append(f"- `{x['key']}` at {x['when']} was on yesterday's playout but never recorded"
+                       " (the next day's walk anchor goes stale and the day replays it)")
+        if len(r["tail_unrecorded"]) > 40:
+            out.append(f"- … and {len(r['tail_unrecorded']) - 40} more")
     return "\n".join(out)
 
 
