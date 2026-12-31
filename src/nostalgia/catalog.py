@@ -1403,6 +1403,41 @@ class Catalog:
                 )
         return len(rows)
 
+    def record_episode_airings(self, day, items: Sequence) -> int:
+        """Insert finished episode airings without deleting anything.
+
+        Used to backfill the tail of a day whose last emit happened before
+        midnight: the playout file it left behind is the only record of what
+        the evening played. ``INSERT OR IGNORE`` keeps whatever is already
+        recorded, and nothing else in the day is touched -- unlike
+        :meth:`record_day_airings`, which replaces the spots and bumps.
+        """
+        day_text = day.isoformat() if hasattr(day, "isoformat") else str(day)
+        rows = [
+            (
+                item.item_id,
+                item.asset_key,
+                "episode",
+                item.start_ms,
+                item.end_ms,
+                day_text,
+                getattr(item, "slot_index", 0),
+            )
+            for item in items
+        ]
+        if not rows:
+            return 0
+        with self.transaction() as connection:
+            connection.executemany(
+                """
+                INSERT OR IGNORE INTO airings (item_id, asset_key, kind, start_ms,
+                                               end_ms, day, slot_index)
+                VALUES (?,?,?,?,?,?,?)
+                """,
+                rows,
+            )
+        return len(rows)
+
     def commercial_airings(self, *, limit: int = 300, since_ms: int | None = None) -> list[dict]:
         """Recent commercial airings, newest first, with the file they came from.
 

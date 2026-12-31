@@ -12,7 +12,7 @@ import os
 import time
 from dataclasses import dataclass, field
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -514,6 +514,83 @@ def scan(
     )
 
 
+def _catch_up_previous_day(catalog: Catalog, paths: Paths, day: date, *, now_ms: int) -> int:
+    """Backfill the previous day's episode airings from the playout it left behind.
+
+    Airings are recorded while a day is in the build horizon: each emit records
+    what has finished by then. The last emit before midnight leaves the rest of
+    the evening unrecorded, and the next morning that day is no longer built,
+    so its tail is lost. ``last_episode_airings(before midnight)`` then returns
+    the last *recorded* episode, the walk resumes from there, and the new day
+    replays the unrecorded tail -- Home Movies S04E07 aired at 22:17 on Dec 31
+    and again at 01:17 on Jan 1.
+
+    The previous day's playout JSON is still on disk at this point (this build
+    prunes it only after writing the new files), and it is the record of what
+    the evening was scheduled to air. Only finished episode items that fall in
+    that day are written, with the same ``-ep1`` row shape the day's own build
+    would have produced; ``INSERT OR IGNORE`` keeps what is already recorded and
+    nothing is deleted.
+    """
+    previous = day - timedelta(days=1)
+    candidates = sorted(paths.playout_dir.glob(f"{previous:%Y%m%d}T*.json"))
+    if not candidates:
+        return 0
+    try:
+        document = json.loads(candidates[-1].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return 0
+
+    lookup: dict[str, str] = {}
+    by_name: dict[str, list[str]] = {}
+    for key, path in catalog.connect().execute(
+        "select key, path from media where kind='episode'"
+    ):
+        lookup[str(path)] = key
+        by_name.setdefault(Path(str(path)).name, []).append(key)
+
+    items = []
+    for entry in document.get("items") or []:
+        item_id = str(entry.get("id", ""))
+        if not item_id.endswith("-ep1"):
+            continue
+        source = entry.get("source") or {}
+        path = str(source.get("path") or "")
+        if "shows" not in Path(path).parts:
+            continue
+        key = lookup.get(path)
+        if key is None:
+            named = by_name.get(Path(path).name, [])
+            if len(named) != 1:
+                continue
+            key = named[0]
+        try:
+            start_ms = int(datetime.fromisoformat(str(entry["start"])).timestamp() * 1000)
+            end_ms = int(datetime.fromisoformat(str(entry["finish"])).timestamp() * 1000)
+        except (KeyError, ValueError):
+            continue
+        if end_ms > now_ms:
+            continue
+        items.append(
+            _AiringsRow(
+                item_id=item_id, asset_key=key, start_ms=start_ms, end_ms=end_ms
+            )
+        )
+    if not items:
+        return 0
+    return catalog.record_episode_airings(previous, items)
+
+
+@dataclass(frozen=True, slots=True)
+class _AiringsRow:
+    """The three fields ``record_episode_airings`` reads, plus the id."""
+
+    item_id: str
+    asset_key: str
+    start_ms: int
+    end_ms: int
+
+
 def _splice_alerts(plan: Plan, config: RootConfig, paths: Paths) -> int:
     """Insert any pending alert into *plan*, at the next natural boundary.
 
@@ -742,6 +819,15 @@ def build(
         day = start_day + timedelta(days=offset)
         if offset == 0:
             day_start, _ = day_bounds_ms(day, config.channel.grid)
+            # The evening before this day may have aired after its last emit, so
+            # its tail was never recorded. Backfill it from the playout file it
+            # left behind before taking the walk's anchor from the history.
+            backfilled = _catch_up_previous_day(catalog, paths, day, now_ms=_now_ms())
+            if backfilled:
+                result.warnings.append(
+                    f"{day}: recorded {backfilled} episode airing(s) from "
+                    f"{(day - timedelta(days=1)).isoformat()}'s playout tail"
+                )
             aired = catalog.last_episode_airings(before_ms=day_start)
             starts = {
                 entry.show_id: entry.start_date
